@@ -2392,3 +2392,72 @@ body.mm-registro--assistente .assistente-schedule-period-line{
 .assistente-analysis-breakdown li span{font-size:.8rem;line-height:1.42;opacity:.78}
 .assistente-analysis-note{margin-top:12px}
 @media(min-width:700px){.assistente-analysis-grid--scheduled{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* Assistente: native iPhone Duo only. Existing live controls retain their listeners. */
+.duo-card{display:none!important}
+body.mm-registro.assistente-duo .duo-card{display:block!important;min-width:0;padding:16px;overflow-wrap:anywhere;margin:0 0 12px}
+body.mm-registro.assistente-duo .duo-card h2{margin:0 0 12px;font-size:20px}
+body.mm-registro.assistente-duo .duo-card p{margin:8px 0;color:var(--mm-text-primary)}
+body.mm-registro.assistente-duo .duo-card progress{width:100%;accent-color:var(--mm-text-primary)}
+body.mm-registro.assistente-duo .duo-action{width:100%;min-height:44px;margin:5px 0;text-align:left;overflow-wrap:anywhere;white-space:normal}
+body.mm-registro.assistente-duo .duo-action[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:-2px}
+body.mm-registro.assistente-duo .duo-summary{margin:14px 0;padding:10px;border:1px solid currentColor;border-radius:12px}
+body.mm-registro.assistente-duo{--duo-inline:max(20px,var(--mm-safe-left),var(--mm-safe-right));--duo-top:calc(var(--mm-safe-top) + 12px);--duo-bottom:calc(var(--mm-tabbar-height) + var(--mm-safe-bottom) + 30px);overflow:hidden}
+body.mm-registro.assistente-duo .mm-app-shell{width:100%;max-width:none;padding:var(--duo-top) var(--duo-inline) 0}
+body.mm-registro.assistente-duo .mm-view-panel.is-active:has(> .duo-pane){display:grid;gap:32px;height:calc(100dvh - var(--duo-top) - var(--duo-bottom));min-height:0;align-items:stretch}
+body.mm-registro.assistente-duo .duo-pane{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 0 12px;scroll-padding:12px}
+body.mm-registro.assistente-duo .duo-pane > :is(.mm-primary-header,.mm-secondary-header){position:relative;top:auto;width:100%;margin:0 0 12px!important;padding:0 0 8px!important;background:none}
+body.mm-registro.assistente-duo .duo-pane > .mm-primary-header h1{font-size:clamp(24px,3.5vw,32px)}
+body.mm-registro.assistente-duo #tabRegister .tab-panel__register-wrap{display:none}
+body.mm-registro.assistente-duo #tabRegister .new-entry{margin:0 0 12px;width:100%}
+body.mm-registro.assistente-duo #tabRegister .assistente-home-actions{grid-template-columns:1fr;gap:8px;margin:0}
+body.mm-registro.assistente-duo #tabRegister .assistente-home-action{min-height:54px;padding:10px}
+body.mm-registro.assistente-duo #tabHistory .mm-history-sticky-zone{position:sticky;top:0;width:100%!important;margin:0 0 10px!important;padding:0!important}
+body.mm-registro.assistente-duo #tabHistory .mm-history-sticky-zone::before{width:100%;background-size:100vw 100dvh}
+body.mm-registro.assistente-duo #tabHistory .mm-history-sticky-zone > *{width:100%!important;margin-inline:0!important}
+body.mm-registro.assistente-duo :is(.history-screen-body,.more-screen-body){width:100%;min-width:0;margin:0}
+body.mm-registro.assistente-duo #analyticsSheet > .mm-analysis-sheet{width:100%;max-width:none;padding-inline:var(--duo-inline);display:grid;gap:32px;align-items:stretch;overflow:hidden}
+body.mm-registro.assistente-duo #analyticsSheet .mm-analysis-sticky-zone{position:relative;top:auto;width:100%;min-width:0;min-height:0;margin:0;padding:8px 0;grid-area:controls;overflow:auto}
+body.mm-registro.assistente-duo #analyticsSheet .analytics-panel--sheet{grid-area:chart;min-width:0;min-height:0;overflow:auto;margin:0}
+@media (orientation:landscape){
+  body.mm-registro.assistente-duo .mm-view-panel.is-active:has(> .duo-pane){grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr)}
+  body.mm-registro.assistente-duo #analyticsSheet > .mm-analysis-sheet{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);grid-template-areas:'controls chart'}
+  body.mm-registro.assistente-duo .mm-tabbar{width:calc(100% - 2 * var(--duo-inline));max-width:none;grid-template-columns:repeat(2,minmax(0,1fr)) 32px repeat(2,minmax(0,1fr))!important}
+  body.mm-registro.assistente-duo .mm-tabbar > :nth-child(3){grid-column:4}
+}
+@media (orientation:portrait){
+  body.mm-registro.assistente-duo .mm-view-panel.is-active:has(> .duo-pane){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,calc(50dvh - var(--duo-top) - 16px)) minmax(0,1fr)}
+  body.mm-registro.assistente-duo #tabRegister .duo-pane-0{grid-row:1}
+  body.mm-registro.assistente-duo #tabRegister .duo-pane-1{grid-row:2}
+  body.mm-registro.assistente-duo :is(#tabHistory,#tabSchedules,#tabMore) .duo-pane-0{grid-row:2}
+  body.mm-registro.assistente-duo :is(#tabHistory,#tabSchedules,#tabMore) .duo-pane-1{grid-row:1}
+  body.mm-registro.assistente-duo #analyticsSheet > .mm-analysis-sheet{grid-template-areas:'chart' 'controls';grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,calc(50dvh - var(--mm-safe-top) - 25px)) minmax(0,1fr)}
+}
+body.mm-registro.assistente-duo .duo-card[hidden]{display:none!important}
+body.mm-registro.assistente-duo .duo-portrait-selection{display:none}
+body.mm-registro.assistente-duo #tabRegister .duo-pane-1{display:flex;flex-direction:column}
+body.mm-registro.assistente-duo #tabRegister .duo-pane-1 > *{flex:none}
+body.mm-registro.assistente-duo #tabRegister .new-entry{padding:16px;--form-control-height:48px}
+body.mm-registro.assistente-duo #tabRegister .new-entry .section-heading{margin-bottom:10px}
+body.mm-registro.assistente-duo #tabRegister .new-entry .form-grid{gap:10px}
+body.mm-registro.assistente-duo #tabRegister .new-entry .add-btn{min-height:48px}
+@media (orientation:portrait){
+  body.mm-registro.assistente-duo .duo-portrait-selection{display:block}
+  body.mm-registro.assistente-duo #duoDose{padding:0;border:0;background:none;box-shadow:none;margin:0 0 6px}
+  body.mm-registro.assistente-duo #duoDose > :is(h2,p){display:none}
+  body.mm-registro.assistente-duo #duoDose:not(:has(button)){display:none!important}
+  body.mm-registro.assistente-duo #tabRegister .new-entry .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+  body.mm-registro.assistente-duo #tabRegister .new-entry .datetime-field{grid-column:1}
+  body.mm-registro.assistente-duo #tabRegister .new-entry .medicine-field{grid-column:2}
+  body.mm-registro.assistente-duo #tabRegister .assistente-home-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* Keep the original modal focus/confirmation contract: editors occupy one half,
+   while the full layer still blocks interaction behind the editor. */
+body.mm-registro.assistente-duo :is(#editSheet,#scheduleDialog,#privacyPolicySheet,#supportDialog){background:rgba(0,0,0,.26);backdrop-filter:none;-webkit-backdrop-filter:none}
+@media (orientation:landscape){
+  body.mm-registro.assistente-duo :is(#editSheet,#scheduleDialog,#privacyPolicySheet,#supportDialog){justify-content:flex-end;padding-right:var(--mm-safe-right)}
+  body.mm-registro.assistente-duo :is(#editSheet,#scheduleDialog,#privacyPolicySheet,#supportDialog) > .mm-secondary-sheet{width:calc(50vw - 16px - var(--mm-safe-right));max-width:none;margin:0;padding-inline:16px}
+}
+@media (orientation:portrait){
+  body.mm-registro.assistente-duo :is(#editSheet,#scheduleDialog,#privacyPolicySheet,#supportDialog) > .mm-secondary-sheet{width:calc(100% - 2 * var(--duo-inline));max-width:none;height:calc(50dvh - 16px);max-height:calc(50dvh - 16px);margin:0 auto;padding-inline:16px}
+}

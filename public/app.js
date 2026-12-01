@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.0.3";
+const APP_VERSION = "1.0.4";
 const I18N = window.MMI18n;
 const tr = (key, vars = {}) => I18N?.t(key, vars) ?? key;
 const trSource = (text, vars = {}) => I18N?.translateSource(text, vars) ?? String(text ?? "");
@@ -22,7 +22,7 @@ const DEFAULT_MEDICINES = [
 const DEFAULT_RELIEF = "Não definido";
 const RELIEF_PRESET_VALUES = ["30 minutos", "1 hora", "2 horas", "3 horas", "Sem alívio", "Não definido"];
 const HISTORY_RENDER_BATCH = 250;
-const DIAGNOSTIC_REVISION = '1.0.3';
+const DIAGNOSTIC_REVISION = '1.0.4';
 const DIAGNOSTIC_MODE_KEY = 'assistente.diagnosticMode.v1';
 const DIAGNOSTIC_TRACE_KEY = 'assistente.diagnosticTrace.v1';
 const DIAGNOSTIC_TRACE_LIMIT = 500;
@@ -1124,6 +1124,7 @@ function startEntryDateTimeClock() {
   if (entryDateTimeTimer) clearInterval(entryDateTimeTimer);
   entryDateTimeTimer = setInterval(() => {
     if (entryDateTimeAuto && document.visibilityState === "visible") refreshEntryDateTimeNow();
+    if (document.visibilityState === "visible") duoRenderHome();
   }, 15000);
 }
 
@@ -1167,6 +1168,7 @@ function initMMAppShell() {
       currentTab = legacyTabFromView(nextView);
       if (nextView !== "home") clearScheduledNotificationContext();
       if (nextView === "home") refreshEntryMedicineDefault();
+      duoRefresh();
     }
   });
 }
@@ -1341,6 +1343,7 @@ function renderRecords() {
   if (filtered.length === 0 && hasFilter) {
     els.records.innerHTML = `<div class="panel empty-state"><h2>${escapeHtml(tr('history.noResult'))}</h2><p>${escapeHtml(tr('history.noResultFiltered'))}</p></div>`;
     els.records.mmSwipeController?.reset();
+    duoRenderRecord(filtered);
     return;
   }
 
@@ -1360,6 +1363,7 @@ function renderRecords() {
     onEdit:id => openEdit(id),
     onDelete:id => { const record = state.records.find(r => r.id === id); if (record) void deleteRecordSelected(record); }
   });
+  duoRenderRecord(filtered);
 }
 
 function clearHistoryFilters() {
@@ -2281,6 +2285,192 @@ function renderMedicinesList() {
     </div>`).join("");
 }
 
+// iPhone Duo: presentation only; existing registration and edit flows remain authoritative.
+const duoViewportQuery = '(min-width: 820px) and (min-height: 600px) and (orientation: landscape), (min-width: 600px) and (min-height: 820px) and (orientation: portrait)';
+let duoMedia = null;
+let duoRecordId = '', duoScheduleId = '', duoOccurrenceKey = '';
+let duoHomeMinute = '';
+let duoAgendaLimit = 60;
+const duoActive = () => Boolean(duoMedia?.matches);
+function duoText(pt, en, es) {
+  const lang = document.documentElement.lang || '';
+  return lang.startsWith('pt') ? pt : lang.startsWith('es') ? es : en;
+}
+function duoCard(id, parent) {
+  let card = $(id);
+  if (!card) {
+    card = document.createElement('section');
+    card.id = id;
+    card.className = 'duo-card panel mm-card';
+    parent.append(card);
+  }
+  return card;
+}
+function duoButton(text, action) {
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = 'secondary-btn duo-action';
+  button.textContent = text; button.addEventListener('click', action);
+  return button;
+}
+function duoHeading(card, heading, lines = []) {
+  const h = document.createElement('h2'); h.textContent = heading;
+  card.replaceChildren(h);
+  for (const line of lines) {
+    const p = document.createElement('p'); p.textContent = line; card.append(p);
+  }
+}
+function duoRenderHome(force = false) {
+  if (!duoActive() || currentTab !== 'register') return;
+  const now = new Date(), minute = String(Math.floor(now.getTime()/60000));
+  if (!force && minute === duoHomeMinute) return;
+  duoHomeMinute = minute;
+  const start = new Date(now); start.setHours(0,0,0,0);
+  const end = new Date(start); end.setDate(end.getDate()+1);
+  const used = usedScheduledOccurrenceKeys();
+  const today = allScheduleOccurrences(start,end);
+  const consumed = o => used.has(scheduledOccurrenceKey(o.scheduleId,o.at));
+  const taken = today.filter(consumed).length;
+  const next = today.find(o => o.at >= now && !consumed(o)) || state.schedules.map(s=>nextPendingScheduleOccurrence(s,now)).filter(Boolean).sort((a,b)=>a.at-b.at)[0] || null;
+  const selected = today.find(o => scheduledOccurrenceKey(o.scheduleId,o.at) === duoOccurrenceKey) || next || today.find(o => !consumed(o)) || null;
+  if (!today.some(o=>scheduledOccurrenceKey(o.scheduleId,o.at)===duoOccurrenceKey)) duoOccurrenceKey = '';
+  const wrap = document.querySelector('#tabRegister .tab-panel__register-wrap');
+  const agenda = duoCard('duoAgenda',wrap);
+  duoHeading(agenda, duoText('Agenda de hoje','Today’s schedule','Agenda de hoy'), [duoText(`${taken} de ${today.length} doses registradas`,`${taken} of ${today.length} doses recorded`,`${taken} de ${today.length} dosis registradas`)]);
+  if (today.length) {
+    const progress = document.createElement('progress'); progress.max = today.length; progress.value = taken;
+    progress.setAttribute('aria-label', agenda.lastElementChild.textContent); agenda.append(progress);
+  } else agenda.append(document.createTextNode(duoText('Nenhuma dose agendada para hoje.','No doses scheduled for today.','No hay dosis programadas para hoy.')));
+  const summary = document.createElement('div'); summary.className = 'duo-summary';
+  const title = document.createElement('strong'); title.textContent = duoText('Próximo horário agendado','Next scheduled time','Próxima hora programada'); summary.append(title);
+  const value = document.createElement('p'); value.textContent = next ? `${formatScheduleDate(next.at)} · ${next.medicine}` : '—'; summary.append(value); agenda.append(summary);
+  const list = document.createElement('div'); list.className = 'duo-agenda-list';
+  for (const o of today.slice(0,duoAgendaLimit)) {
+    const key = scheduledOccurrenceKey(o.scheduleId,o.at);
+    const status = consumed(o) ? duoText('Registrada','Recorded','Registrada') : duoText('Sem registro','Not recorded','Sin registro');
+    const button = duoButton(`${o.at.toLocaleTimeString(document.documentElement.lang,{hour:'2-digit',minute:'2-digit'})} · ${o.medicine} · ${status}`, () => { duoOccurrenceKey = key; duoRenderHome(true); $('duoAgenda')?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true}); });
+    button.setAttribute('aria-pressed',String(selected === o)); list.append(button);
+  }
+  if (today.length > duoAgendaLimit) list.append(duoButton(duoText('Mostrar mais horários','Show more times','Mostrar más horarios'),()=>{duoAgendaLimit += 60;duoRenderHome(true);}));
+  agenda.append(list);
+  const detail = duoCard('duoDose',wrap);
+  detail.hidden = !selected;
+  if (selected) {
+    const selection = document.createElement('p'); selection.className = 'duo-portrait-selection';
+    selection.textContent = `${duoText('Selecionada','Selected','Seleccionada')}: ${selected.medicine} · ${formatScheduleDate(selected.at)} · ${consumed(selected) ? duoText('Registrada','Recorded','Registrada') : duoText('Sem registro','Not recorded','Sin registro')}`;
+    summary.append(selection);
+  }
+  duoHeading(detail,duoText('Dose selecionada','Selected dose','Dosis seleccionada'),selected ? [selected.medicine,formatScheduleDate(selected.at),consumed(selected)?duoText('Já registrada','Already recorded','Ya registrada'):duoText('Sem registro associado','No linked record','Sin registro asociado')] : [duoText('Selecione um horário na agenda.','Select a scheduled time.','Selecciona una hora de la agenda.')]);
+  if (selected && !consumed(selected)) detail.append(duoButton(duoText('Selecionar remédio no formulário','Select medicine in form','Seleccionar medicamento en el formulario'), () => {
+    // Do not fabricate a scheduled association or change the actual intake time.
+    if (els.addBtn.disabled) return;
+    fillMedicineSelect(els.entryMedicine,selected.medicine);
+    els.entryMedicine.dispatchEvent(new Event('change',{bubbles:true}));
+    els.entryMedicine.focus({preventScroll:true});
+  }));
+  duoArrange();
+}
+function duoRenderRecord(filteredRecords = null) {
+  if (!duoActive() || currentTab !== 'history') return;
+  const card = duoCard('duoRecord', $('tabHistory'));
+  const filtered = filteredRecords || getFilteredRecords('history');
+  const record = filtered.find(r=>r.id===duoRecordId) || filtered[0];
+  duoRecordId = record?.id || '';
+  duoHeading(card,duoText('Detalhes do registro','Record details','Detalles del registro'),record ? [record.medicine,formatLocalDateTimeValue(joinLocalDateTime(record.date,record.time)),`${tr('field.relief')}: ${localizedRelief(record.relief)}`,record.scheduleId ? tr('assistant.scheduledBadge') : duoText('Registro eventual','Unscheduled record','Registro eventual')] : [duoText('Nenhum registro selecionado.','No record selected.','Ningún registro seleccionado.')]);
+  if (record) card.append(duoButton(tr('common.edit'),()=>openEdit(record.id)));
+  duoArrange();
+}
+function duoRenderSchedule() {
+  if (!duoActive() || currentTab !== 'schedules') return;
+  const card = duoCard('duoSchedule', $('tabSchedules'));
+  const row = [...els.schedulesList.querySelectorAll('[data-schedule-id]')];
+  const id = row.find(r=>r.dataset.scheduleId===duoScheduleId)?.dataset.scheduleId || row[0]?.dataset.scheduleId;
+  const schedule = state.schedules.find(s=>s.id===id && s.status!=='cancelled');
+  duoScheduleId = schedule?.id || '';
+  const rev = schedule && currentScheduleRevision(schedule);
+  const next = schedule && nextPendingScheduleOccurrence(schedule);
+  const p = schedule && scheduleProgress(schedule);
+  duoHeading(card,duoText('Detalhes do agendamento','Schedule details','Detalles de la programación'),rev ? [rev.medicine,tr('assistant.everyHours',{hours:rev.intervalMinutes/60}),`${tr('assistant.fromLabel')}: ${formatScheduleDate(new Date(rev.planStartAt))}`,`${tr('assistant.untilLabel')}: ${formatScheduleDate(new Date(rev.endAt))}`,`${p.taken}/${p.planned}`,`${tr('assistant.nextDoseLabel')}: ${next?formatScheduleDate(next.at):'—'}`] : [tr('assistant.noSchedules')]);
+  if (schedule) card.append(duoButton(tr('common.edit'),()=>openScheduleDialog(schedule.id)));
+  card.append(duoButton(tr('assistant.new'),()=>openScheduleDialog()));
+  duoArrange();
+}
+function duoRenderTools() {
+  if (!duoActive() || currentTab !== 'more') return;
+  const card = duoCard('duoTool', $('tabMore'));
+  if (card.childElementCount) { duoArrange(); return; }
+  duoHeading(card,duoText('Ferramentas','Tools','Herramientas'),[duoText('Selecione uma ferramenta no menu.','Select a tool from the menu.','Selecciona una herramienta del menú.')]);
+  duoArrange();
+}
+let duoInvokingTool = false;
+function duoSelectTool(event) {
+  if (!duoActive() || duoInvokingTool) return;
+  const button = event.target.closest('button.menu-item');
+  if (!button || button.disabled) return;
+  const title = button.querySelector('strong')?.textContent;
+  if (!title) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  const card = duoCard('duoTool', $('tabMore'));
+  duoHeading(card,title,[button.querySelector('small')?.textContent || '']);
+  card.append(duoButton(duoText('Abrir','Open','Abrir'),()=>{
+    duoInvokingTool = true;
+    try { button.click(); } finally { duoInvokingTool = false; }
+  }));
+}
+const duoMoved = new Map();
+function duoArrange() {
+  const configs = {
+    register: ['tabRegister', ['.mm-primary-header','#duoAgenda'], ['#duoDose','.new-entry','.assistente-home-actions']],
+    history: ['tabHistory', ['.mm-history-sticky-zone','.history-screen-body'], ['#duoRecord']],
+    schedules: ['tabSchedules', ['.mm-secondary-header','.assistente-schedules-body'], ['#duoSchedule']],
+    more: ['tabMore', ['.mm-secondary-header','.more-screen-body'], ['#duoTool']]
+  };
+  const config = configs[currentTab];
+  if (!config || duoMoved.has(config[0])) return;
+  const panel = $(config[0]);
+  const groups = config.slice(1).map(selectors=>selectors.map(selector=>panel.querySelector(selector)));
+  if (groups.flat().some(node=>!node)) return;
+  const focused = document.activeElement;
+  const retainFocus = groups.flat().some(node=>node.contains(focused));
+  const positions = [];
+  const panes = groups.map((nodes,index)=>{
+    const pane = document.createElement('div');
+    pane.className = `duo-pane duo-pane-${index}`;
+    for (const node of nodes) {
+      const anchor = document.createComment('duo-position');
+      node.before(anchor); positions.push([node,anchor]); pane.append(node);
+    }
+    panel.append(pane); return pane;
+  });
+  duoMoved.set(config[0],{positions,panes});
+  if (retainFocus && focused?.isConnected) focused.focus({preventScroll:true});
+}
+function duoRestore() {
+  const focused = document.activeElement;
+  const retainFocus = [...duoMoved.values()].some(({panes})=>panes.some(pane=>pane.contains(focused)));
+  for (const {positions,panes} of duoMoved.values()) {
+    for (const [node,anchor] of positions) anchor.replaceWith(node);
+    for (const pane of panes) pane.remove();
+  }
+  duoMoved.clear();
+  if (retainFocus && focused?.isConnected && focused.getClientRects().length) focused.focus({preventScroll:true});
+}
+function duoRefresh() {
+  if (!duoActive()) return;
+  duoRenderHome(true); duoRenderRecord(); duoRenderSchedule(); duoRenderTools();
+}
+function initDuoLayout() {
+  if (duoMedia || !window.MMNative?.isIOS || typeof matchMedia !== 'function') return;
+  duoMedia = matchMedia(duoViewportQuery);
+  const refresh = () => {
+    document.body.classList.toggle('assistente-duo',duoActive());
+    if (!duoActive()) { duoRestore(); return; }
+    duoRefresh();
+  };
+  duoMedia.addEventListener('change',refresh);
+  $('tabMore').addEventListener('click',duoSelectTool,true);
+  refresh();
+}
+
 function renderAll() {
   ensureAnalysisSelection();
   renderMedicineSelects();
@@ -2292,6 +2482,8 @@ function renderAll() {
   renderReminderToggle();
   renderAdherenceAnalysis();
   updateStatus();
+  duoRenderHome(true);
+  duoRenderTools();
 }
 
 function showToast(message) {
@@ -2568,6 +2760,7 @@ async function addRecord() {
 function openEdit(recordId, focusRelief = false) {
   const record = state.records.find(r => r.id === recordId);
   if (!record) return;
+  if (duoActive() && currentTab === 'history' && duoRecordId !== record.id) { duoRecordId = record.id; duoRenderRecord(); }
   els.editId.value = record.id;
   els.editDateTime.value = joinLocalDateTime(record.date || "", record.time || "");
   syncDateTimeDisplay(els.editDateTime, els.editDateTimeDisplay);
@@ -3516,6 +3709,7 @@ function openScheduleDialog(scheduleId='') {
   if(!els.scheduleDialog) return;
   renderMedicineSelects();
   const schedule=state.schedules.find(s=>s.id===scheduleId);
+  if (schedule && duoActive() && currentTab === 'schedules' && duoScheduleId !== schedule.id) { duoScheduleId = schedule.id; duoRenderSchedule(); }
   const revision=schedule?currentScheduleRevision(schedule):null;
   els.scheduleId.value=schedule?.id||'';
   els.scheduleDialogTitle.textContent=schedule?tr('assistant.editSchedule'):tr('assistant.newSchedule');
@@ -3618,6 +3812,7 @@ function renderSchedules() {
     onEdit:id => openScheduleDialog(id),
     onDelete:id => { const schedule = state.schedules.find(s => s.id === id && s.status !== 'cancelled'); if (schedule) void deleteScheduleSelected(schedule); }
   });
+  duoRenderSchedule();
 }
 function renderReminderToggle(){if(els.remindersToggle)els.remindersToggle.checked=state.remindersEnabled!==false;}
 function reconcileMedicationNotifications(){
@@ -3659,7 +3854,7 @@ function bindEvents() {
   els.homeMedicinesBtn?.addEventListener('click',openMedicineManager);
   els.newScheduleBtn?.addEventListener('click',()=>openScheduleDialog());
   els.scheduleSearchInput?.addEventListener('input',renderSchedules);
-  els.schedulesList?.addEventListener('click',e=>{const b=e.target.closest('[data-schedule-id]');if(b)openScheduleDialog(b.dataset.scheduleId);});
+  els.schedulesList?.addEventListener('click',e=>{const b=e.target.closest('[data-schedule-id]');if(b){if(duoActive()){duoScheduleId=b.dataset.scheduleId;duoRenderSchedule();}else openScheduleDialog(b.dataset.scheduleId);}});
   ['scheduleMedicine','scheduleIntervalHours','scheduleStartAt','scheduleDurationDays'].forEach(id=>els[id]?.addEventListener('input',renderSchedulePreview));
   els.scheduleForm?.addEventListener('submit',saveScheduleFromForm);
   els.scheduleCancelBtn?.addEventListener('click',closeScheduleSheet);
@@ -3703,6 +3898,7 @@ function bindEvents() {
     }
     const record = event.target.closest(".assistente-history-row");
     if (!record) return;
+    if (duoActive() && !action) { duoRecordId = record.dataset.id; duoRenderRecord(); return; }
     openEdit(record.dataset.id, action?.dataset.action === "relief");
   });
   els.records.addEventListener("keydown", event => {
@@ -3710,6 +3906,7 @@ function bindEvents() {
     const record = event.target.closest(".assistente-history-row");
     if (!record) return;
     event.preventDefault();
+    if (duoActive()) { duoRecordId = record.dataset.id; duoRenderRecord(); return; }
     openEdit(record.dataset.id, false);
   });
   document.querySelectorAll("[data-relief]").forEach(button => button.addEventListener("click", () => { applyReliefPreset(button.dataset.relief).catch(console.error); }));
@@ -3784,7 +3981,7 @@ async function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   if (!/^https?:$/.test(location.protocol)) return;
   try {
-    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.3", {
+    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.4", {
       updateViaCache: "none"
     });
     try { await registration.update(); } catch (_) {}
@@ -3799,6 +3996,7 @@ async function init() {
   diagnosticTrace('APP_INIT_BEGIN', { version:APP_VERSION });
   I18N?.bindLanguageSelector({ trigger:els.languageBtn, dialog:els.languageDialog });
   document.addEventListener('mm:localechange', () => {
+    if (duoActive()) $('duoTool')?.replaceChildren();
     renderAll();
     syncAllDateTimeDisplays();
     renderAnalysisPreview();
@@ -3812,6 +4010,7 @@ async function init() {
   });
   initMMAppShell();
   bindEvents();
+  initDuoLayout();
   installTabbarViewportProtection();
   setNow();
   startEntryDateTimeClock();
