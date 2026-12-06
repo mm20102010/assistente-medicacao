@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.0.5";
+const APP_VERSION = "1.0.6";
 const I18N = window.MMI18n;
 const tr = (key, vars = {}) => I18N?.t(key, vars) ?? key;
 const trSource = (text, vars = {}) => I18N?.translateSource(text, vars) ?? String(text ?? "");
@@ -22,7 +22,7 @@ const DEFAULT_MEDICINES = [
 const DEFAULT_RELIEF = "Não definido";
 const RELIEF_PRESET_VALUES = ["30 minutos", "1 hora", "2 horas", "3 horas", "Sem alívio", "Não definido"];
 const HISTORY_RENDER_BATCH = 250;
-const DIAGNOSTIC_REVISION = '1.0.5';
+const DIAGNOSTIC_REVISION = '1.0.6';
 const DIAGNOSTIC_MODE_KEY = 'assistente.diagnosticMode.v1';
 const DIAGNOSTIC_TRACE_KEY = 'assistente.diagnosticTrace.v1';
 const DIAGNOSTIC_TRACE_LIMIT = 500;
@@ -147,6 +147,7 @@ function normalizeKey(value) {
     .toLocaleLowerCase("pt-BR");
 }
 
+let localizedReliefAliases = null;
 function canonicalRelief(value) {
   const raw = cleanField(value);
   const aliases = {
@@ -157,7 +158,20 @@ function canonicalRelief(value) {
     'sem alivio':'Sem alívio','no relief':'Sem alívio','sin alivio':'Sem alívio',
     'nao definido':'Não definido','not defined':'Não definido','no definido':'Não definido','sin definir':'Não definido'
   };
-  return aliases[normalizeKey(raw)] || raw || DEFAULT_RELIEF;
+  const key = normalizeKey(raw);
+  if (Object.hasOwn(aliases,key)) return aliases[key];
+  if (raw && I18N?.SUPPORTED) {
+    if (!localizedReliefAliases) {
+      localizedReliefAliases = new Map();
+      const presets = [['relief.value30','30 minutos'],['relief.value1','1 hora'],['relief.value2','2 horas'],['relief.value3','3 horas'],['relief.noRelief','Sem alívio'],['relief.undefined',DEFAULT_RELIEF]];
+      for (const locale of I18N.SUPPORTED) {
+        if (['pt-BR','en-US','es-ES'].includes(locale)) continue;
+        for (const [label,canonical] of presets) localizedReliefAliases.set(normalizeKey(I18N.t(label,{},locale)),canonical);
+      }
+    }
+    if (localizedReliefAliases.has(key)) return localizedReliefAliases.get(key);
+  }
+  return raw || DEFAULT_RELIEF;
 }
 
 function localizedRelief(value) {
@@ -252,6 +266,8 @@ function parseDateTimeText(value) {
 function formatShortcutDate(record) {
   const date = recordDateObject(record);
   if (!date) return cleanField(record.rawDate || '');
+  // New locales use unambiguous local ISO timestamps in portable CSV/TXT files.
+  if (I18N?.locale && !['pt-BR','en-US','es-ES'].includes(I18N.locale)) return `${record.date} ${record.time || '00:00'}`;
   return I18N?.formatDateTime(date) || formatDisplayDate(record);
 }
 
@@ -2292,10 +2308,6 @@ let duoRecordId = '', duoScheduleId = '', duoOccurrenceKey = '';
 let duoHomeMinute = '';
 let duoAgendaLimit = 60;
 const duoActive = () => Boolean(duoMedia?.matches);
-function duoText(pt, en, es) {
-  const lang = document.documentElement.lang || '';
-  return lang.startsWith('pt') ? pt : lang.startsWith('es') ? es : en;
-}
 function duoCard(id, parent) {
   let card = $(id);
   if (!card) {
@@ -2335,32 +2347,32 @@ function duoRenderHome(force = false) {
   if (!today.some(o=>scheduledOccurrenceKey(o.scheduleId,o.at)===duoOccurrenceKey)) duoOccurrenceKey = '';
   const wrap = document.querySelector('#tabRegister .tab-panel__register-wrap');
   const agenda = duoCard('duoAgenda',wrap);
-  duoHeading(agenda, duoText('Agenda de hoje','Today’s schedule','Agenda de hoy'), [duoText(`${taken} de ${today.length} doses registradas`,`${taken} of ${today.length} doses recorded`,`${taken} de ${today.length} dosis registradas`)]);
+  duoHeading(agenda, tr('duo.agenda'), [tr('duo.progress',{taken,total:today.length})]);
   if (today.length) {
     const progress = document.createElement('progress'); progress.max = today.length; progress.value = taken;
     progress.setAttribute('aria-label', agenda.lastElementChild.textContent); agenda.append(progress);
-  } else agenda.append(document.createTextNode(duoText('Nenhuma dose agendada para hoje.','No doses scheduled for today.','No hay dosis programadas para hoy.')));
+  } else agenda.append(document.createTextNode(tr('duo.empty')));
   const summary = document.createElement('div'); summary.className = 'duo-summary';
-  const title = document.createElement('strong'); title.textContent = duoText('Próximo horário agendado','Next scheduled time','Próxima hora programada'); summary.append(title);
+  const title = document.createElement('strong'); title.textContent = tr('duo.next'); summary.append(title);
   const value = document.createElement('p'); value.textContent = next ? `${formatScheduleDate(next.at)} · ${next.medicine}` : '—'; summary.append(value); agenda.append(summary);
   const list = document.createElement('div'); list.className = 'duo-agenda-list';
   for (const o of today.slice(0,duoAgendaLimit)) {
     const key = scheduledOccurrenceKey(o.scheduleId,o.at);
-    const status = consumed(o) ? duoText('Registrada','Recorded','Registrada') : duoText('Sem registro','Not recorded','Sin registro');
+    const status = consumed(o) ? tr('duo.recorded') : tr('duo.notRecorded');
     const button = duoButton(`${o.at.toLocaleTimeString(document.documentElement.lang,{hour:'2-digit',minute:'2-digit'})} · ${o.medicine} · ${status}`, () => { duoOccurrenceKey = key; duoRenderHome(true); $('duoAgenda')?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true}); });
     button.setAttribute('aria-pressed',String(selected === o)); list.append(button);
   }
-  if (today.length > duoAgendaLimit) list.append(duoButton(duoText('Mostrar mais horários','Show more times','Mostrar más horarios'),()=>{duoAgendaLimit += 60;duoRenderHome(true);}));
+  if (today.length > duoAgendaLimit) list.append(duoButton(tr('duo.more'),()=>{duoAgendaLimit += 60;duoRenderHome(true);}));
   agenda.append(list);
   const detail = duoCard('duoDose',wrap);
   detail.hidden = !selected;
   if (selected) {
     const selection = document.createElement('p'); selection.className = 'duo-portrait-selection';
-    selection.textContent = `${duoText('Selecionada','Selected','Seleccionada')}: ${selected.medicine} · ${formatScheduleDate(selected.at)} · ${consumed(selected) ? duoText('Registrada','Recorded','Registrada') : duoText('Sem registro','Not recorded','Sin registro')}`;
+    selection.textContent = `${tr('duo.selected')}: ${selected.medicine} · ${formatScheduleDate(selected.at)} · ${consumed(selected) ? tr('duo.recorded') : tr('duo.notRecorded')}`;
     summary.append(selection);
   }
-  duoHeading(detail,duoText('Dose selecionada','Selected dose','Dosis seleccionada'),selected ? [selected.medicine,formatScheduleDate(selected.at),consumed(selected)?duoText('Já registrada','Already recorded','Ya registrada'):duoText('Sem registro associado','No linked record','Sin registro asociado')] : [duoText('Selecione um horário na agenda.','Select a scheduled time.','Selecciona una hora de la agenda.')]);
-  if (selected && !consumed(selected)) detail.append(duoButton(duoText('Selecionar remédio no formulário','Select medicine in form','Seleccionar medicamento en el formulario'), () => {
+  duoHeading(detail,tr('duo.dose'),selected ? [selected.medicine,formatScheduleDate(selected.at),consumed(selected)?tr('duo.already'):tr('duo.noLink')] : [tr('duo.chooseTime')]);
+  if (selected && !consumed(selected)) detail.append(duoButton(tr('duo.selectMedicine'), () => {
     // Do not fabricate a scheduled association or change the actual intake time.
     if (els.addBtn.disabled) return;
     fillMedicineSelect(els.entryMedicine,selected.medicine);
@@ -2375,7 +2387,7 @@ function duoRenderRecord(filteredRecords = null) {
   const filtered = filteredRecords || getFilteredRecords('history');
   const record = filtered.find(r=>r.id===duoRecordId) || filtered[0];
   duoRecordId = record?.id || '';
-  duoHeading(card,duoText('Detalhes do registro','Record details','Detalles del registro'),record ? [record.medicine,formatLocalDateTimeValue(joinLocalDateTime(record.date,record.time)),`${tr('field.relief')}: ${localizedRelief(record.relief)}`,record.scheduleId ? tr('assistant.scheduledBadge') : duoText('Registro eventual','Unscheduled record','Registro eventual')] : [duoText('Nenhum registro selecionado.','No record selected.','Ningún registro seleccionado.')]);
+  duoHeading(card,tr('duo.recordDetails'),record ? [record.medicine,formatLocalDateTimeValue(joinLocalDateTime(record.date,record.time)),`${tr('field.relief')}: ${localizedRelief(record.relief)}`,record.scheduleId ? tr('assistant.scheduledBadge') : tr('duo.unscheduled')] : [tr('duo.noRecord')]);
   if (record) card.append(duoButton(tr('common.edit'),()=>openEdit(record.id)));
   duoArrange();
 }
@@ -2389,7 +2401,7 @@ function duoRenderSchedule() {
   const rev = schedule && currentScheduleRevision(schedule);
   const next = schedule && nextPendingScheduleOccurrence(schedule);
   const p = schedule && scheduleProgress(schedule);
-  duoHeading(card,duoText('Detalhes do agendamento','Schedule details','Detalles de la programación'),rev ? [rev.medicine,tr('assistant.everyHours',{hours:rev.intervalMinutes/60}),`${tr('assistant.fromLabel')}: ${formatScheduleDate(new Date(rev.planStartAt))}`,`${tr('assistant.untilLabel')}: ${formatScheduleDate(new Date(rev.endAt))}`,`${p.taken}/${p.planned}`,`${tr('assistant.nextDoseLabel')}: ${next?formatScheduleDate(next.at):'—'}`] : [tr('assistant.noSchedules')]);
+  duoHeading(card,tr('duo.scheduleDetails'),rev ? [rev.medicine,tr('assistant.everyHours',{hours:rev.intervalMinutes/60}),`${tr('assistant.fromLabel')}: ${formatScheduleDate(new Date(rev.planStartAt))}`,`${tr('assistant.untilLabel')}: ${formatScheduleDate(new Date(rev.endAt))}`,`${p.taken}/${p.planned}`,`${tr('assistant.nextDoseLabel')}: ${next?formatScheduleDate(next.at):'—'}`] : [tr('assistant.noSchedules')]);
   if (schedule) card.append(duoButton(tr('common.edit'),()=>openScheduleDialog(schedule.id)));
   card.append(duoButton(tr('assistant.new'),()=>openScheduleDialog()));
   duoArrange();
@@ -2398,7 +2410,7 @@ function duoRenderTools() {
   if (!duoActive() || currentTab !== 'more') return;
   const card = duoCard('duoTool', $('tabMore'));
   if (card.childElementCount) { duoArrange(); return; }
-  duoHeading(card,duoText('Ferramentas','Tools','Herramientas'),[duoText('Selecione uma ferramenta no menu.','Select a tool from the menu.','Selecciona una herramienta del menú.')]);
+  duoHeading(card,tr('duo.tools'),[tr('duo.chooseTool')]);
   duoArrange();
 }
 let duoInvokingTool = false;
@@ -2411,7 +2423,7 @@ function duoSelectTool(event) {
   event.preventDefault(); event.stopImmediatePropagation();
   const card = duoCard('duoTool', $('tabMore'));
   duoHeading(card,title,[button.querySelector('small')?.textContent || '']);
-  card.append(duoButton(duoText('Abrir','Open','Abrir'),()=>{
+  card.append(duoButton(tr('duo.open'),()=>{
     duoInvokingTool = true;
     try { button.click(); } finally { duoInvokingTool = false; }
   }));
@@ -2617,8 +2629,21 @@ function confirmAction(title, text, options = {}) {
   return window.MMRegistro.confirmAction({ dialog:els.confirmDialog, title, text, ...options });
 }
 
+function newReliefLocale() {
+  return Boolean(I18N?.locale && !['pt-BR','en-US','es-ES'].includes(I18N.locale));
+}
+function canonicalEditedRelief(value) {
+  const raw = cleanField(value);
+  if (!newReliefLocale()) return raw || DEFAULT_RELIEF;
+  const prefix = raw.match(/^(.+?)\.\s+(.+)$/);
+  if (prefix) {
+    const canonical = canonicalRelief(prefix[1]);
+    if (RELIEF_PRESET_VALUES.includes(canonical)) return `${canonical}. ${prefix[2]}`;
+  }
+  return canonicalRelief(raw);
+}
 function isReliefPreset(value) {
-  const key = normalizeKey(value);
+  const key = normalizeKey(newReliefLocale() ? canonicalRelief(value) : value);
   return RELIEF_PRESET_VALUES.some(item => normalizeKey(item) === key);
 }
 
@@ -2635,7 +2660,7 @@ function askReliefUpdateMode(preset, current) {
 }
 
 async function applyReliefPreset(preset) {
-  const selected = cleanField(preset);
+  const selected = newReliefLocale() ? localizedRelief(preset) : cleanField(preset);
   const current = cleanField(els.editRelief.value);
 
   if (!current || isReliefPreset(current)) {
@@ -2765,7 +2790,7 @@ function openEdit(recordId, focusRelief = false) {
   els.editDateTime.value = joinLocalDateTime(record.date || "", record.time || "");
   syncDateTimeDisplay(els.editDateTime, els.editDateTimeDisplay);
   fillMedicineSelect(els.editMedicine, record.medicine);
-  els.editRelief.value = record.relief || DEFAULT_RELIEF;
+  els.editRelief.value = newReliefLocale() ? localizedRelief(record.relief || DEFAULT_RELIEF) : (record.relief || DEFAULT_RELIEF);
   openSheet(els.editSheet);
   if (focusRelief) setTimeout(() => { els.editRelief.focus(); els.editRelief.select(); }, 250);
 }
@@ -2782,7 +2807,7 @@ async function saveEdit() {
   record.time = time;
   record.rawDate = "";
   record.medicine = cleanField(els.editMedicine.value);
-  record.relief = cleanField(els.editRelief.value) || DEFAULT_RELIEF;
+  record.relief = canonicalEditedRelief(els.editRelief.value);
   record.updatedAt = new Date().toISOString();
   await resolveRecordScheduleAssociation(record,{promptFuture:true,excludeRecordId:record.id});
   state.medicines = uniqueMedicines([...state.medicines, record.medicine]);
@@ -2915,7 +2940,8 @@ function looksLikeHeader(fields) {
   const hasDate = /\b(data|date|fecha)\b/.test(joined);
   const hasMedicine = /\b(remedio|medicamento|medicine|medication)\b/.test(joined);
   const hasRelief = /\b(alivio|relief)\b/.test(joined);
-  return hasDate && hasMedicine && hasRelief;
+  if (hasDate && hasMedicine && hasRelief) return true;
+  return (I18N?.SUPPORTED || []).some(locale => ['export.csvHeaderDate','export.csvHeaderMedicine','export.csvHeaderRelief'].every((key,i) => normalizeKey(fields[i]) === normalizeKey(I18N.t(key,{},locale))));
 }
 
 function parseTextHistory(text) {
@@ -3981,7 +4007,7 @@ async function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   if (!/^https?:$/.test(location.protocol)) return;
   try {
-    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.5", {
+    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.6", {
       updateViaCache: "none"
     });
     try { await registration.update(); } catch (_) {}

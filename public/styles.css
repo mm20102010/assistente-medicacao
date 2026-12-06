@@ -2393,6 +2393,12 @@ body.mm-registro--assistente .assistente-schedule-period-line{
 .assistente-analysis-note{margin-top:12px}
 @media(min-width:700px){.assistente-analysis-grid--scheduled{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
+body.mm-registro dialog.mm-language-dialog form {
+  max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Assistente: native iPhone Duo only. Existing live controls retain their listeners. */
 .duo-card{display:none!important}
 body.mm-registro.assistente-duo .duo-card{display:block!important;min-width:0;padding:16px;overflow-wrap:anywhere;margin:0 0 12px}

@@ -1,0 +1,7 @@
+"title" = "用药";
+"waitingPhone" = "正在等待 iPhone…";
+"sending" = "正在发送…";
+"waitingPhoneShort" = "等待 iPhone";
+"queued" = "已加入队列";
+"saveFailed" = "无法保存";
+"registeredFormat" = "已记录 %@";

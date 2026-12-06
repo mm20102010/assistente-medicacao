@@ -7,13 +7,20 @@ const values=['light','dark','auto'];
 const labels={
  'pt-BR':{title:'Aparência',light:'Claro',dark:'Escuro',auto:'Automático',desc:'Escolha entre claro, escuro ou automático.',close:'Cancelar'},
  'en-US':{title:'Appearance',light:'Light',dark:'Dark',auto:'Automatic',desc:'Choose light, dark, or automatic.',close:'Cancel'},
- 'es-ES':{title:'Aspecto',light:'Claro',dark:'Oscuro',auto:'Automático',desc:'Elige claro, oscuro o automático.',close:'Cancelar'}
+ 'es-ES':{title:'Aspecto',light:'Claro',dark:'Oscuro',auto:'Automático',desc:'Elige claro, oscuro o automático.',close:'Cancelar'},
+ "ja-JP":{"title": "外観", "light": "ライト", "dark": "ダーク", "auto": "自動", "desc": "ライト、ダーク、自動から選択。", "close": "キャンセル"},
+ "zh-CN":{"title": "外观", "light": "浅色", "dark": "深色", "auto": "自动", "desc": "选择浅色、深色或自动。", "close": "取消"},
+ "zh-TW":{"title": "外觀", "light": "淺色", "dark": "深色", "auto": "自動", "desc": "選擇淺色、深色或自動。", "close": "取消"},
+ "ko-KR":{"title": "화면 모드", "light": "라이트", "dark": "다크", "auto": "자동", "desc": "라이트, 다크 또는 자동을 선택하세요.", "close": "취소"},
+ "de-DE":{"title": "Darstellung", "light": "Hell", "dark": "Dunkel", "auto": "Automatisch", "desc": "Wähle Hell, Dunkel oder Automatisch.", "close": "Abbrechen"},
+ "fr-FR":{"title": "Apparence", "light": "Clair", "dark": "Sombre", "auto": "Automatique", "desc": "Choisissez clair, sombre ou automatique.", "close": "Annuler"},
+ "it-IT":{"title": "Aspetto", "light": "Chiaro", "dark": "Scuro", "auto": "Automatico", "desc": "Scegli chiaro, scuro o automatico.", "close": "Annulla"}
 };
 const media=window.matchMedia?.('(prefers-color-scheme: dark)');
 let choice='dark'; // mantém o padrão anterior até o usuário alterar.
 try{const stored=localStorage.getItem(key);if(values.includes(stored))choice=stored;}catch{}
 const actual=()=>choice==='auto'?(media?.matches?'dark':'light'):choice;
-const lang=()=>{const name=window.MMI18n?.locale||root.lang||navigator.language||'pt-BR';return name.startsWith('es')?'es-ES':name.startsWith('en')?'en-US':'pt-BR';};
+const lang=()=>{const name=window.MMI18n?.locale||root.lang||navigator.language||'pt-BR';return window.MMI18n?.normalizeLocale(name)||(name.startsWith('es')?'es-ES':name.startsWith('en')?'en-US':'pt-BR');};
 function paint(){
  const theme=actual();root.dataset.theme=theme;root.style.colorScheme=theme;
  const meta=document.querySelector('meta[name="theme-color"]');

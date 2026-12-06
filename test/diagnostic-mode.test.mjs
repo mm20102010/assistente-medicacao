@@ -21,6 +21,6 @@ test('Diário oferece diagnóstico opt-in no Suporte e só inclui trace no backu
   assert.match(app, /IPHONE_RECORD_BEGIN/);
   assert.match(app, /CLEAR_ALL_BEGIN/);
   for (const key of ['support.diagnosticMode','support.diagnosticDesc','support.diagnosticEnabledToast','support.diagnosticDisabledToast']) {
-    assert.equal((i18n.match(new RegExp(`"${key.replace('.', '\\.')}":`, 'g')) || []).length, 3, `${key} deve existir nos três idiomas`);
+    assert.equal((i18n.match(new RegExp(`"${key.replace('.', '\\.')}":`, 'g')) || []).length, 10, `${key} deve existir nos dez idiomas`);
   }
 });

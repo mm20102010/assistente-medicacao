@@ -20,6 +20,48 @@
             "state": "translated",
             "value": "%1$d de %2$d doses tomadas. Próximo medicamento em %3$@."
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$d回中%1$d回服薬済み。次の服薬まで%3$@。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已服用 %1$d/%2$d 次剂量。距离下次用药还有 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已服用 %1$d/%2$d 次劑量。距離下次用藥還有 %3$@。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$d회 중 %1$d회 복약 완료. 다음 복약까지 %3$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d von %2$d Dosen eingenommen. Nächste Medikation in %3$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d doses prises sur %2$d. Prochain médicament dans %3$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d dosi assunte su %2$d. Prossimo farmaco tra %3$@."
+          }
         }
       }
     },
@@ -42,6 +84,48 @@
             "state": "translated",
             "value": "Doses de hoje e tempo até o próximo medicamento agendado."
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日の服薬回数と次の服薬予定までの時間。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日用药次数和距离下次计划用药的时间。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日用藥次數和距離下次計畫用藥的時間。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘의 복약 횟수와 다음 예정 복약까지 남은 시간."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heutige Dosen und Zeit bis zur nächsten geplanten Medikation."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doses du jour et temps restant avant le prochain médicament prévu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosi di oggi e tempo fino al prossimo farmaco programmato."
+          }
         }
       }
     },
@@ -63,6 +147,48 @@
           "stringUnit": {
             "state": "translated",
             "value": "Assistente de Medicação"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服薬アシスタント"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用药助手"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用藥助理"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복약 도우미"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medikamentenassistent"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant de médication"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistente farmaci"
           }
         }
       }

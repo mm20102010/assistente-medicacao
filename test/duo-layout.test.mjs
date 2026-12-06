@@ -26,8 +26,9 @@ test('Duo: expansão e recolhimento ativam e restauram layout sem listeners dupl
   x.media.matches=true;x.media.handler();assert.equal(x.run('duoActive()'),true);assert.deepEqual(x.calls.slice(-2),[['assistente-duo',true],'refresh']);
   x.media.matches=false;x.media.handler();assert.equal(x.run('duoActive()'),false);assert.deepEqual(x.calls.slice(-2),[['assistente-duo',false],'restore']);
 });
-test('Duo: novas mensagens selecionam os três idiomas sem modificar catálogo compartilhado',()=>{
-  const x=setup('ios');for(const [locale,label] of [['pt-BR','PT'],['en-US','EN'],['es-ES','ES']]){x.context.document.documentElement.lang=locale;assert.equal(x.run('duoText("PT","EN","ES")'),label);}
+test('Duo: mensagens usam o catálogo localizado sem alterar a lógica de agendamento',()=>{
+  assert.doesNotMatch(source,/duoText\(/);
+  assert.match(source,/tr\('duo\.progress',\{taken,total:today.length\}\)/);
 });
 test('Duo: painel de agenda usa associações existentes e não grava registros nem muda horários de tomada',()=>{
   const home=source.slice(source.indexOf('function duoRenderHome'),source.indexOf('function duoRenderRecord'));

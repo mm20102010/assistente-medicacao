@@ -66,7 +66,7 @@ const appSource=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf
 assert.match(appSource,/await loadState\(\);[\s\S]*?renderAll\(\);[\s\S]*?refreshEntryMedicineDefault\(\);[\s\S]*?setActiveTab\(\"register\"\)/,'inicialização deve aplicar o primeiro remédio somente depois de carregar a ordem persistida');
 assert.match(appSource,/function refreshEntryMedicineDefault\(\)[\s\S]*?state\.medicines\[0\]/,'remédio padrão da Home deve ser sempre o primeiro item da lista persistida');
 const index=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-const appVersion=index.match(/manifest\.webmanifest\?v=([0-9.]+)/)?.[1];assert.ok(appVersion,'versão do app deve estar presente no index');assert.match(index,/mm-registro-i18n\.js\?v=4\.0/);assert.ok(index.includes(`src="i18n.js?v=${appVersion}"`));assert.match(index,/id="languageBtn"/);assert.equal((index.match(/data-locale-mode=/g)||[]).length,4);
+const appVersion=index.match(/manifest\.webmanifest\?v=([0-9.]+)/)?.[1];assert.ok(appVersion,'versão do app deve estar presente no index');assert.match(index,/mm-registro-i18n\.js\?v=4\.0/);assert.ok(index.includes(`src="i18n.js?v=${appVersion}"`));assert.match(index,/id="languageBtn"/);assert.equal((index.match(/data-locale-mode=/g)||[]).length,11);
 const sw=fs.readFileSync(new URL('../public/sw.js',import.meta.url),'utf8');assert.match(sw,/mm-registro-i18n\.js\?v=4\.0/);assert.ok(sw.includes(`"./i18n.js?v=${appVersion}"`));
 const mmCss=fs.readFileSync(new URL('../public/mm-registro.css',import.meta.url),'utf8');
 assert.match(mmCss,/body\.mm-registro \.mm-primary-header\{[\s\S]*?position:sticky;[\s\S]*?top:0;/,'header de Início deve permanecer ancorado');

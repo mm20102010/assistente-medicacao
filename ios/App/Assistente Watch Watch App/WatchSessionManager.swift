@@ -79,7 +79,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
     }
 
     func text(_ key: String, fallback: String) -> String {
-        texts[key] ?? fallback
+        texts[key] ?? Bundle.main.localizedString(forKey: key, value: fallback, table: nil)
     }
 
     func registerMedication(_ rawMedicine: String) {

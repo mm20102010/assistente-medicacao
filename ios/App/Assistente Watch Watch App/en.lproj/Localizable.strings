@@ -1,0 +1,7 @@
+"title" = "Assistant";
+"waitingPhone" = "Waiting for iPhone…";
+"sending" = "Sending…";
+"waitingPhoneShort" = "Waiting for iPhone";
+"queued" = "Queued";
+"saveFailed" = "Could not save";
+"registeredFormat" = "%@ recorded";
