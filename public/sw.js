@@ -1,26 +1,26 @@
 // theme contrast refresh: correct light-mode legacy text without version/build changes
 // appearance refresh: theme-aware charts and remaining controls (same version/build)
-const CACHE = "assistente-medicacao-v1.0.4-cg";
+const CACHE = "assistente-medicacao-v1.0.5-cg";
 const APP_SHELL = "./";
 const ASSETS = [
   APP_SHELL,
-  "./styles.css?v=1.0.4",
+  "./styles.css?v=1.0.5",
   "./mm-registro.css?v=4.0",
   "./mm-theme.js?v=1.0.3",
   "./mm-theme.css?v=1.0.3",
   "./mm-registro-icons.svg",
   "./mm-registro-i18n.js?v=4.0",
-  "./i18n.js?v=1.0.4",
+  "./i18n.js?v=1.0.5",
   "./mm-registro.js?v=4.0",
-  "./native-runtime.js?v=1.0.4",
-  "./app.js?v=1.0.4",
-  "./manifest.webmanifest?v=1.0.4",
+  "./native-runtime.js?v=1.0.5",
+  "./app.js?v=1.0.5",
+  "./manifest.webmanifest?v=1.0.5",
   "./privacy.html",
   "./support.html",
-  "./icons/icon-180.png?v=1.0.4",
-  "./icons/icon-192.png?v=1.0.4",
-  "./icons/icon-512.png?v=1.0.4",
-  "./icons/icon-maskable-512.png?v=1.0.4"
+  "./icons/icon-180.png?v=1.0.5",
+  "./icons/icon-192.png?v=1.0.5",
+  "./icons/icon-512.png?v=1.0.5",
+  "./icons/icon-maskable-512.png?v=1.0.5"
 ];
 
 self.addEventListener("install", event => {
