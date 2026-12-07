@@ -65,6 +65,8 @@
           const scheduledAt = String(event?.scheduledAt ?? '').trim().slice(0, 64);
           if (scheduleId) normalized.scheduleId = scheduleId;
           if (scheduledAt) normalized.scheduledAt = scheduledAt;
+          if (event?.associationExplicit === true) normalized.associationExplicit = true;
+          if (event?.registeredAt) normalized.registeredAt = String(event.registeredAt).trim().slice(0,64);
           return normalized;
         })
         .filter(event => event.id && event.medicine && event.occurredAt);

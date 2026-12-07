@@ -5,3 +5,13 @@
 "queued" = "已加入佇列";
 "saveFailed" = "無法儲存";
 "registeredFormat" = "已紀錄 %@";
+"chooseDose" = "您服用了哪次劑量？";
+"actualTime" = "實際服用時間";
+"adjustTime" = "調整日期和時間";
+"earlyWarning" = "提前記錄將取消提醒。確認嗎？";
+"cancel" = "取消";
+"save" = "記錄";
+"day" = "日期";
+"hour" = "小時";
+"eventual" = "計畫外記錄";
+"unavailable" = "劑次已變更，請確認後重試。";

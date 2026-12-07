@@ -28,7 +28,7 @@ test('app/common catalogs have exact key parity and placeholder parity across te
  const common={};vm.runInNewContext(read('public/mm-registro-i18n.js').replace("catalogs.set('common', COMMON);","global.__capture(COMMON); catalogs.set('common', COMMON);"),{__capture:c=>Object.assign(common,c)});
  const placeholders=v=>(v.match(/\{[A-Za-z0-9_]+\}|%[0-9$]*[@d]/g)||[]).sort();
  for(const c of [all,common]) for(const locale of locales){assert.deepEqual(Object.keys(c[locale]).sort(),Object.keys(c['en-US']).sort());for(const [key,value] of Object.entries(c[locale])){assert.ok(value.trim(),`${locale} ${key}`);assert.deepEqual(placeholders(value),placeholders(c['en-US'][key]),`${locale} ${key}`);}}
- assert.equal(I.validateCatalog('diario').keys,345);assert.equal(I.validateCatalog('common').keys,80);
+ assert.equal(I.validateCatalog('diario').keys,355);assert.equal(I.validateCatalog('common').keys,80);
 });
 test('CSV/TXT round trip every locale and every relief preset; canonical data and arbitrary notes preserved',()=>{
  const presets=['30 minutos','1 hora','2 horas','3 horas','Sem alívio','Não definido'];
@@ -41,7 +41,7 @@ test('ten native names, Watch fallback strings, complication placeholders and pr
  for(const [i,l] of native.entries()){
   assert.ok(pbx.includes(`${l}.lproj/InfoPlist.strings`));
   for(const folder of ['App','Assistente Watch Watch App'])assert.match(read(`ios/App/${folder}/${l}.lproj/InfoPlist.strings`),/"CFBundleDisplayName"\s*=\s*"[^"]+"/);
-  const fallback=read(`ios/App/Assistente Watch Watch App/${l}.lproj/Localizable.strings`);for(const key of ['title','waitingPhone','waitingPhoneShort','sending','queued','saveFailed','registeredFormat'])assert.match(fallback,new RegExp(`"${key}"\\s*=`));assert.match(fallback,/%@/);
+  const fallback=read(`ios/App/Assistente Watch Watch App/${l}.lproj/Localizable.strings`);for(const key of ['title','waitingPhone','waitingPhoneShort','sending','queued','saveFailed','registeredFormat','chooseDose','actualTime','adjustTime','earlyWarning','cancel','save','day','hour','eventual','unavailable'])assert.match(fallback,new RegExp(`"${key}"\\s*=`));assert.match(fallback,/%@/);
   for(const entry of Object.values(comp.strings))assert.ok(entry.localizations[l].stringUnit.value);
   assert.deepEqual(comp.strings['complication.status.accessibility'].localizations[l].stringUnit.value.match(/%\d\$[@d]/g).sort(),['%1$d','%2$d','%3$@']);
   assert.ok(privacy.includes(`data-locale="${locales[i]}"`));

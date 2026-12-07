@@ -5,3 +5,13 @@
 "queued" = "送信待ち";
 "saveFailed" = "保存できませんでした";
 "registeredFormat" = "%@を記録しました";
+"chooseDose" = "どの服薬予定ですか？";
+"actualTime" = "実際の服用日時";
+"adjustTime" = "日時を変更";
+"earlyWarning" = "予定より早い記録です。通知が取り消されます。よろしいですか？";
+"cancel" = "キャンセル";
+"save" = "記録";
+"day" = "日付";
+"hour" = "時";
+"eventual" = "予定外の記録";
+"unavailable" = "服薬予定が変更されました。確認して再試行してください。";

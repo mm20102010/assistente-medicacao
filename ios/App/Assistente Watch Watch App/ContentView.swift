@@ -478,6 +478,9 @@ struct ContentView: View {
                 .zIndex(40)
             }
         }
+        .sheet(item: $watch.checkinRequest, onDismiss: handlePendingScheduledNotification) { request in
+            WatchCheckinSheet(watch: watch, request: request)
+        }
         .onAppear { handlePendingScheduledNotification() }
         .onReceive(NotificationCenter.default.publisher(for: .assistenteScheduledMedicationNotificationOpened)) { _ in
             handlePendingScheduledNotification()
@@ -485,7 +488,8 @@ struct ContentView: View {
     }
 
     private func handlePendingScheduledNotification() {
-        guard let context = WatchNotificationRouter.consumePendingContext(),
+        guard watch.checkinRequest == nil,
+              let context = WatchNotificationRouter.consumePendingContext(),
               let medicine = context["medicine"],
               let scheduleId = context["scheduleId"],
               let scheduledAt = context["scheduledAt"] else { return }
@@ -494,6 +498,98 @@ struct ContentView: View {
             scheduleId: scheduleId,
             scheduledAt: scheduledAt
         )
+    }
+}
+
+
+// Shown only when automatic association is ambiguous or needs consent.
+private struct WatchCheckinSheet: View {
+    @ObservedObject var watch: WatchSessionManager
+    let request: WatchCheckinRequest
+    @State private var selection: String? = nil
+    @State private var actual: Date
+    @State private var adjusting = false
+    @State private var confirmingEarly = false
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(watch: WatchSessionManager, request: WatchCheckinRequest) {
+        self.watch = watch
+        self.request = request
+        _actual = State(initialValue: request.actual)
+    }
+
+    private var dose: WatchDose? { request.choices.first { $0.id == selection } }
+    private var valid: Bool { selection != nil && actual <= Date() }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                Text(request.medicine).font(.headline)
+                Text(watch.text("chooseDose", fallback: "Qual dose tomou?")).font(.caption)
+                ForEach(request.choices) { item in
+                    Button {
+                        selection = item.id
+                        failed = false
+                    } label: {
+                        HStack {
+                            Text(formatted(item.at))
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 2)
+                            if selection == item.id { Image(systemName: "checkmark.circle.fill") }
+                        }
+                    }
+                    .tint(selection == item.id ? DiarioWatchPalette.buttonTop : .gray)
+                }
+                Button {
+                    selection = "eventual"
+                    failed = false
+                } label: {
+                    HStack {
+                        Text(watch.text("eventual", fallback: "Registro eventual"))
+                        Spacer(minLength: 2)
+                        if selection == "eventual" { Image(systemName: "checkmark.circle.fill") }
+                    }
+                }
+                .tint(selection == "eventual" ? DiarioWatchPalette.buttonTop : .gray)
+                Divider()
+                Text(watch.text("actualTime", fallback: "Horário da tomada")).font(.caption)
+                Text(formatted(actual)).font(.headline)
+                Button(watch.text("adjustTime", fallback: "Ajustar data e hora")) { adjusting.toggle() }
+                if adjusting {
+                    // watchOS displays only the date when both components are requested.
+                    // Keep separate native controls so both date and time can be edited with the Crown.
+                    DatePicker(watch.text("day", fallback: "Data"), selection: $actual, displayedComponents: .date)
+                    DatePicker(watch.text("hour", fallback: "Hora"), selection: $actual, displayedComponents: .hourAndMinute)
+                }
+                if failed { Text(watch.text("saveFailed", fallback: "Não foi possível salvar")).font(.caption2).foregroundStyle(.red) }
+                Button(watch.text("save", fallback: "Registrar")) {
+                    if let dose, WatchCheckinPolicy.isEarly(dose, at: actual) {
+                        confirmingEarly = true
+                    } else { save(confirmedEarly: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!valid)
+                Button(watch.text("cancel", fallback: "Cancelar"), role: .cancel) { dismiss() }
+            }
+        }
+        .environment(\.locale, Locale(identifier: watch.locale))
+        .alert(watch.text("chooseDose", fallback: "Qual dose tomou?"), isPresented: $confirmingEarly) {
+            Button(watch.text("save", fallback: "Registrar")) { save(confirmedEarly: true) }
+            Button(watch.text("cancel", fallback: "Cancelar"), role: .cancel) {}
+        } message: {
+            Text(watch.text("earlyWarning", fallback: "Baixa antecipada: o lembrete será cancelado. Confirma?"))
+        }
+    }
+
+    private func formatted(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: watch.locale)))
+    }
+
+    private func save(confirmedEarly: Bool) {
+        if !watch.finishCheckin(request, actual: actual, dose: dose, confirmedEarly: confirmedEarly) {
+            failed = true
+        }
     }
 }
 

@@ -138,7 +138,7 @@ test('Watch recebe o contexto da notificação, registra a dose e retorna à lis
 test('projeção otimista do Watch só incrementa gauge quando a ocorrência exata ainda existe', async () => {
   const manager = await read('ios/App/Assistente Watch Watch App/WatchSessionManager.swift');
   const start = manager.indexOf('private func applyOptimisticProjection(scheduleId: String');
-  const end = manager.indexOf('\n    private func applyOptimisticProjection(for medicine:', start);
+  const end = manager.indexOf('\n    private func publishAssistenteComplicationSnapshot()', start);
   const block = manager.slice(start, end);
   const guardIndex = block.indexOf('guard let index = projectionOccurrences.firstIndex');
   const increment = block.indexOf('todayTaken = min');

@@ -5,3 +5,13 @@
 "queued" = "En file d’attente";
 "saveFailed" = "Impossible de sauvegarder";
 "registeredFormat" = "%@ enregistré";
+"chooseDose" = "Quelle dose avez-vous prise ?";
+"actualTime" = "Heure de prise";
+"adjustTime" = "Modifier la date et l’heure";
+"earlyWarning" = "Prise anticipée : le rappel sera annulé. Confirmer ?";
+"cancel" = "Annuler";
+"save" = "Enregistrer";
+"day" = "Date";
+"hour" = "Heure";
+"eventual" = "Prise hors planning";
+"unavailable" = "La dose a changé. Vérifiez et réessayez.";

@@ -83,7 +83,7 @@ test('sanitizeRecord preserva scheduleId e scheduledAt válidos', () => {
   assert.equal(record.scheduledAt,'2026-09-17T13:00:00.000Z');
 });
 
-test('dose futura até 1 minuto é baixada automaticamente; acima disso exige decisão do usuário', () => {
+test('dose futura até 15 minutos é baixada automaticamente; acima disso exige decisão do usuário', () => {
   const ctx=makeContext();
   const start=new Date(2026,8,17,10,0,45), end=new Date(start.getTime()+24*3600000);
   setState(ctx,{records:[],medicines:['Amoxil 500'],schedules:[schedule([rev({start:start.toISOString(),end:end.toISOString(),effective:start.toISOString(),interval:480})])],remindersEnabled:true});
@@ -92,9 +92,9 @@ test('dose futura até 1 minuto é baixada automaticamente; acima disso exige de
 
   const future=new Date(2026,8,17,10,10,0), futureEnd=new Date(future.getTime()+24*3600000);
   setState(ctx,{records:[],medicines:['Amoxil 500'],schedules:[schedule([rev({start:future.toISOString(),end:futureEnd.toISOString(),effective:future.toISOString(),interval:480})])],remindersEnabled:true});
-  const early=val(ctx, `annotateRecordWithSchedule(sanitizeRecord({id:'early',medicine:'Amoxil 500',date:'2026-09-17',time:'10:05',relief:'Não definido'}))`);
+  const early=val(ctx, `annotateRecordWithSchedule(sanitizeRecord({id:'early',medicine:'Amoxil 500',date:'2026-09-17',time:'09:54',relief:'Não definido'}))`);
   assert.equal(early.scheduleId,'');
-  const next=val(ctx, `nextOpenScheduledOccurrence('Amoxil 500', recordDateObject(sanitizeRecord({id:'early',medicine:'Amoxil 500',date:'2026-09-17',time:'10:05',relief:'Não definido'})))`);
+  const next=val(ctx, `nextOpenScheduledOccurrence('Amoxil 500', recordDateObject(sanitizeRecord({id:'early',medicine:'Amoxil 500',date:'2026-09-17',time:'09:54',relief:'Não definido'})))`);
   assert.equal(next.scheduleId,'s1');
 });
 

@@ -137,3 +137,53 @@ test('actual aborted IndexedDB transaction does not persist or reconcile either 
   try{await h.run('saveEdit()');}finally{IDBObjectStore.prototype.put=put;}
   assert.deepEqual(h.result(),initial);assert.equal(h.requests.length,0);assert.deepEqual(plain((await h.run('dbGet(STATE_KEY)')).records),initial);h.run('db.close()');
 });
+
+test('Build 2: 15 minutes early inclusive, 16 minutes prompts; no premature cancellation on decline',async()=>{
+  const a=setup([record('a','00:24',start),record('b','08:32',morning)]);
+  a.run(`els.entryDateTime.value='2026-12-07T14:45'`);await a.run('addRecord()');
+  assert.equal(a.result().at(-1).scheduledAt,afternoon);assert.equal(a.prompts.length,0);
+  const b=setup([record('a','00:24',start),record('b','08:32',morning)]);
+  b.run(`els.entryDateTime.value='2026-12-07T14:44';confirmAction=async (...args)=>{prompts.push(args);return false;};`);
+  await b.run('addRecord()');assert.equal(b.prompts[0][1],'assistant.earlyLinkWarning');
+  assert.equal(b.result().at(-1).scheduleId,'');assert.equal(b.result().at(-1).scheduleLinkDeclined,true);
+  assert.ok((await b.pending()).includes(afternoon));
+});
+function watchEvent(id,actual,localTime,scheduledAt,explicit=true){return {id,medicine:med,occurredAt:actual,registeredAt:now,localDate:'2026-12-07',localTime,associationExplicit:explicit,...(scheduledAt?{scheduleId:'s1',scheduledAt}:{})};}
+test('Build 2: Watch actual vs registration times and selected dose survive conversion and preserve 15:00',async()=>{
+  const h=setup();h.ctx.events=[watchEvent('w1','2026-12-07T03:24:00Z','00:24',start),watchEvent('w2',now,'08:32',morning)];
+  h.run('state.records=events.map(watchMedicationEventToRecord)');
+  assert.equal(h.result()[0].time,'00:24');assert.equal(h.result()[0].createdAt,now);assert.equal(h.result()[0].scheduledAt,start);
+  assert.equal(h.result()[1].scheduledAt,morning);const pending=await h.pending();assert.equal(pending.length,7);assert.equal(pending[0],afternoon);
+});
+test('Build 2: explicit Watch eventual never reattaches, including exact dose time and reload repair',()=>{
+  const h=setup();h.ctx.e=watchEvent('w','2026-12-07T10:00:00Z','07:00',null);
+  h.run('state.records=[watchMedicationEventToRecord(e)];state=validateState(state)');
+  assert.equal(h.result()[0].scheduleLinkDeclined,true);assert.equal(h.run('repairNearScheduleAssociations()'),0);assert.equal(h.result()[0].scheduledAt,'');
+});
+test('Build 2: a cancelled or revised offline dose cannot silently consume another dose',async()=>{
+  const cancelled=structuredClone(schedule);cancelled.status='cancelled';const next=structuredClone(schedule);next.id='replacement';
+  const h=setup([],[cancelled,next]);h.ctx.e=watchEvent('w',now,'08:32',morning);
+  h.run('state.records=[watchMedicationEventToRecord(e)]');assert.equal(h.result()[0].scheduleId,'');assert.equal(h.result()[0].scheduleLinkDeclined,true);
+  assert.ok((await h.pending()).includes(afternoon));
+});
+test('Build 2: legacy Watch event still follows matching and retains timestamp fallback',()=>{
+  const h=setup([record('a','00:24',start)]);h.ctx.e={id:'legacy',medicine:med,occurredAt:now,localDate:'2026-12-07',localTime:'08:32'};
+  const r=h.run('watchMedicationEventToRecord(e)');assert.equal(r.scheduledAt,morning);assert.equal(r.createdAt,now);assert.equal(r.scheduleLinkDeclined,undefined);
+});
+test('Build 2: Watch projection includes recent missed doses and first future beyond 72h, excludes consumed/cancelled',()=>{
+  const long=structuredClone(schedule);long.id='long';long.revisions[0].medicine='Long interval';long.revisions[0].intervalMinutes=14880;long.revisions[0].planStartAt='2026-12-03T10:00:00Z';long.revisions[0].effectiveFrom=long.revisions[0].planStartAt;long.revisions[0].endAt='2026-12-30T10:00:00Z';
+  const cancelled=structuredClone(schedule);cancelled.id='cancelled';cancelled.status='cancelled';
+  const h=setup([record('a','00:24',start)],[schedule,long,cancelled]);h.run(`state.medicines.push('Long interval')`);
+  const p=plain(h.run('medicationProjectionForWatch()'));
+  assert.ok(!p.occurrences.some(o=>o.at===start||o.scheduleId==='cancelled'));
+  assert.ok(p.occurrences.some(o=>o.scheduleId==='long'&&o.at==='2026-12-03T10:00:00.000Z'&&o.intervalMinutes===14880));
+  assert.ok(p.occurrences.some(o=>o.scheduleId==='long'&&o.at==='2026-12-13T18:00:00.000Z'));
+});
+
+test('Build 2: old queued event is not retroactively classified under new anticipation threshold',()=>{
+  const h=setup([record('a','00:24',start),record('b','08:32',morning)]);
+  h.ctx.e={id:'legacy-early',medicine:med,occurredAt:'2026-12-07T17:50:00Z',localDate:'2026-12-07',localTime:'14:50'};
+  assert.equal(h.run('watchMedicationEventToRecord(e).scheduledAt'),'');
+  h.ctx.e={...h.ctx.e,associationExplicit:true,scheduleId:'s1',scheduledAt:afternoon,registeredAt:'2026-12-07T17:50:00Z'};
+  assert.equal(h.run('watchMedicationEventToRecord(e).scheduledAt'),afternoon);
+});

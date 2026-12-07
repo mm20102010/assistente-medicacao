@@ -5,3 +5,13 @@
 "queued" = "Queued";
 "saveFailed" = "Could not save";
 "registeredFormat" = "%@ recorded";
+"chooseDose" = "Which dose did you take?";
+"actualTime" = "Time taken";
+"adjustTime" = "Adjust date and time";
+"earlyWarning" = "Early check-in: the reminder will be cancelled. Confirm?";
+"cancel" = "Cancel";
+"save" = "Record";
+"day" = "Date";
+"hour" = "Hour";
+"eventual" = "Unscheduled record";
+"unavailable" = "The dose changed. Check and try again.";

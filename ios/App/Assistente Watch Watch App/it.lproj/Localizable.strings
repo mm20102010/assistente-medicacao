@@ -5,3 +5,13 @@
 "queued" = "In coda";
 "saveFailed" = "Impossibile salvare";
 "registeredFormat" = "%@ registrato";
+"chooseDose" = "Quale dose hai assunto?";
+"actualTime" = "Ora di assunzione";
+"adjustTime" = "Modifica data e ora";
+"earlyWarning" = "Registrazione anticipata: il promemoria sarà annullato. Confermi?";
+"cancel" = "Annulla";
+"save" = "Registra";
+"day" = "Data";
+"hour" = "Ora";
+"eventual" = "Registrazione occasionale";
+"unavailable" = "La dose è cambiata. Controlla e riprova.";

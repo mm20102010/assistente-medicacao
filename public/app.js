@@ -411,10 +411,10 @@ function usedScheduledOccurrenceKeys(excludeRecordId = '') {
   }
   return used;
 }
-function matchScheduledOccurrence(record, toleranceMinutes = 180, { excludeRecordId = '' } = {}) {
+function matchScheduledOccurrence(record, toleranceMinutes = 180, { excludeRecordId = '', futureToleranceMinutes = 15 } = {}) {
   const actual = recordDateObject(record); if (!actual) return null;
   const used = usedScheduledOccurrenceKeys(excludeRecordId);
-  const futureAutoMs = 60 * 1000;
+  const futureAutoMs = futureToleranceMinutes * 60000;
   const candidates = allScheduleOccurrences(
     new Date(actual.getTime()-toleranceMinutes*60000),
     new Date(actual.getTime()+futureAutoMs+1)
@@ -586,8 +586,28 @@ function scheduledDoseDetailedStats(start, end, now = new Date()) {
 }
 function medicationProjectionForWatch() {
   const now=new Date(), horizon=new Date(now.getTime()+72*3600000);
-  const openOccurrences=allScheduleOccurrences(new Date(now.getTime()-12*3600000),horizon).filter(o=>!isOccurrenceConsumed(o));
-  const occurrences=openOccurrences.map(o=>({scheduleId:o.scheduleId,medicine:o.medicine,at:o.at.toISOString()}));
+  const used=usedScheduledOccurrenceKeys();
+  const byKey=new Map();
+  for (const schedule of state.schedules) {
+    if (schedule.status==='cancelled') continue;
+    const intervals=new Map(schedule.revisions.map(r=>[r.id,r.intervalMinutes]));
+    const lookback=Math.max(1440,...intervals.values());
+    for (const o of scheduleOccurrences(schedule,new Date(now.getTime()-lookback*60000),horizon)) {
+      const intervalMinutes=intervals.get(o.revisionId)||1440;
+      const key=scheduledOccurrenceKey(o.scheduleId,o.at);
+      if (now-o.at<=Math.max(1440,intervalMinutes)*60000 && !used.has(key)) byKey.set(key,{...o,intervalMinutes});
+    }
+  }
+  const projectedFuture=new Set([...byKey.values()].filter(o=>o.at>=now).map(o=>normalizeKey(o.medicine)));
+  for (const medicine of state.medicines) {
+    if (projectedFuture.has(normalizeKey(medicine))) continue;
+    const next=nextOpenScheduledOccurrence(medicine,now);
+    if (!next) continue;
+    const key=scheduledOccurrenceKey(next.scheduleId,next.at);
+    if (!byKey.has(key)) byKey.set(key,{...next,intervalMinutes:state.schedules.find(s=>s.id===next.scheduleId)?.revisions.find(r=>r.id===next.revisionId)?.intervalMinutes||1440});
+  }
+  const openOccurrences=[...byKey.values()].sort((a,b)=>a.at-b.at);
+  const occurrences=openOccurrences.map(o=>({scheduleId:o.scheduleId,medicine:o.medicine,at:o.at.toISOString(),intervalMinutes:o.intervalMinutes}));
   const todayStart=new Date(); todayStart.setHours(0,0,0,0); const todayEnd=new Date(todayStart.getTime()+86400000);
   const stats=scheduledDoseStats(todayStart,todayEnd); const next=openOccurrences.find(o=>o.at>now);
   return { occurrences, todayPlanned:stats.planned, todayTaken:stats.taken, nextScheduledAt:next?.at?.toISOString?.()||null };
@@ -674,7 +694,17 @@ function watchTextsForNative() {
     waitingPhoneShort: tr('watch.waitingPhoneShort'),
     queued: tr('watch.queued'),
     saveFailed: tr('watch.saveFailed'),
-    registeredFormat: tr('watch.registeredFormat')
+    registeredFormat: tr('watch.registeredFormat'),
+    chooseDose: tr('watch.chooseDose'),
+    actualTime: tr('watch.actualTime'),
+    adjustTime: tr('watch.adjustTime'),
+    earlyWarning: tr('watch.earlyWarning'),
+    cancel: tr('watch.cancel'),
+    save: tr('watch.save'),
+    day: tr('watch.day'),
+    hour: tr('watch.hour'),
+    eventual: tr('watch.eventual'),
+    unavailable: tr('watch.unavailable')
   };
 }
 
@@ -744,6 +774,13 @@ function watchMedicationEventToRecord(event) {
   const rawScheduledAt = cleanField(event?.scheduledAt).slice(0,64);
   const scheduledAtDate = rawScheduledAt ? new Date(rawScheduledAt) : null;
   const hasExactScheduleContext = rawScheduleId && scheduledAtDate && !Number.isNaN(scheduledAtDate.getTime());
+  const explicit = event?.associationExplicit === true;
+  const validContext = hasExactScheduleContext && (!explicit || scheduledOccurrenceFromNotificationContext({scheduleId:rawScheduleId,medicine,scheduledAt:rawScheduledAt}));
+  if (explicit && hasExactScheduleContext && !validContext) {
+    diagnosticTrace('WATCH_EVENT_SCHEDULE_CONTEXT_STALE',{eventId:id,scheduleId:rawScheduleId,scheduledAt:rawScheduledAt});
+  }
+  const registered = new Date(cleanField(event?.registeredAt));
+  const createdAt = Number.isNaN(registered.getTime()) ? occurred.toISOString() : registered.toISOString();
   const record = sanitizeRecord({
     id,
     date,
@@ -751,12 +788,14 @@ function watchMedicationEventToRecord(event) {
     rawDate: "",
     medicine,
     relief: DEFAULT_RELIEF,
-    scheduleId: hasExactScheduleContext ? rawScheduleId : "",
-    scheduledAt: hasExactScheduleContext ? scheduledAtDate.toISOString() : "",
-    createdAt: occurred.toISOString(),
-    updatedAt: occurred.toISOString()
+    scheduleId: validContext ? rawScheduleId : "",
+    scheduledAt: validContext ? scheduledAtDate.toISOString() : "",
+    scheduleLinkDeclined: explicit && !validContext,
+    createdAt,
+    updatedAt: createdAt
   });
-  return record.scheduleId ? record : annotateRecordWithSchedule(record);
+  // Already queued legacy Watch events were captured under the original one-minute rule.
+  return record.scheduleId || explicit ? record : annotateRecordWithSchedule(record,{futureToleranceMinutes:1});
 }
 
 async function persistedRecordIDSet() {
@@ -2694,7 +2733,7 @@ function recentOpenScheduledOccurrences(record, { excludeRecordId = '' } = {}) {
   return matching.flatMap(schedule=>{
     const revisions=new Map(schedule.revisions.map(r=>[r.id,r]));
     const windowMinutes=Math.max(1440,...schedule.revisions.filter(r=>normalizeKey(r.medicine)===medicineKey).map(r=>r.intervalMinutes));
-    return scheduleOccurrences(schedule,new Date(actual.getTime()-windowMinutes*60000),new Date(actual.getTime()+60001))
+    return scheduleOccurrences(schedule,new Date(actual.getTime()-windowMinutes*60000),new Date(actual.getTime()+15*60000+1))
       .filter(o=>normalizeKey(o.medicine)===medicineKey && actual-o.at<=Math.max(1440,revisions.get(o.revisionId)?.intervalMinutes||0)*60000 && !used.has(scheduledOccurrenceKey(o.scheduleId,o.at)));
   }).sort((a,b)=>a.at-b.at);
 }
@@ -2705,7 +2744,7 @@ function lateCheckinCandidates(record, notificationOccurrence = null, options = 
   const matchingContext=notificationOccurrence && normalizeKey(notificationOccurrence.medicine)===normalizeKey(record.medicine)
     && !isOccurrenceConsumed(notificationOccurrence,options.excludeRecordId);
   const late=recent.some(o=>actual-o.at>180*60000);
-  const contextNeedsReview=matchingContext && (actual-notificationOccurrence.at>180*60000 || notificationOccurrence.at-actual>60000);
+  const contextNeedsReview=matchingContext && (actual-notificationOccurrence.at>180*60000 || notificationOccurrence.at-actual>15*60000);
   if (!late && !contextNeedsReview) return [];
   const next=nextOpenScheduledOccurrence(record.medicine,actual,options);
   const choices=new Map(recent.map(o=>[scheduledOccurrenceKey(o.scheduleId,o.at),o]));
@@ -2762,7 +2801,7 @@ async function resolveLateCheckin(record, candidates, { excludeRecordId = '' } =
   delete draft.scheduleLinkDeclined;
   const occurrence=choice.occurrence;
   if (occurrence) {
-    if (occurrence.at-actual>60000 && !await confirmEarlyScheduleAssociation(draft,occurrence)) return {cancelled:true,prompted:true};
+    if (occurrence.at-actual>15*60000 && !await confirmEarlyScheduleAssociation(draft,occurrence)) return {cancelled:true,prompted:true};
     if (!occurrenceStillAvailable(occurrence,draft.medicine,excludeRecordId)) {showToast(tr('assistant.linkUnavailable'));return {cancelled:true,prompted:true};}
     draft.scheduleId=occurrence.scheduleId;
     draft.scheduledAt=occurrence.at.toISOString();
@@ -2785,7 +2824,7 @@ async function resolveRecordScheduleAssociation(record, { promptFuture = true, e
   const next=nextOpenScheduledOccurrence(record.medicine, actual, { excludeRecordId });
   if (!next) return { linked:false, prompted:false };
   const deltaMs=next.at.getTime()-actual.getTime();
-  if (deltaMs>60000 && !await confirmEarlyScheduleAssociation(record,next,{keepEventual:true})) {
+  if (deltaMs>15*60000 && !await confirmEarlyScheduleAssociation(record,next,{keepEventual:true})) {
     if (els.confirmDialog && els.confirmDialog.returnValue!=='cancel') return {cancelled:true,prompted:true};
     record.scheduleLinkDeclined=true;
     return {linked:false,prompted:true};
@@ -2793,7 +2832,7 @@ async function resolveRecordScheduleAssociation(record, { promptFuture = true, e
   if (!occurrenceStillAvailable(next,record.medicine,excludeRecordId)) {showToast(tr('assistant.linkUnavailable'));return {cancelled:true,prompted:true};}
   record.scheduleId=next.scheduleId;
   record.scheduledAt=next.at.toISOString();
-  return {linked:true,prompted:deltaMs>60000,occurrenceAt:record.scheduledAt};
+  return {linked:true,prompted:deltaMs>15*60000,occurrenceAt:record.scheduledAt};
 }
 
 // Review only a clearly premature link competing for a newly freed nearby dose.
@@ -2805,8 +2844,8 @@ function releasedOccurrenceReview(previous, replacement = null) {
   if (!occurrence || isOccurrenceConsumed(occurrence,previous.id)) return null;
   const candidates=state.records.filter(r=>r.id!==previous.id && normalizeKey(r.medicine)===normalizeKey(previous.medicine) && r.scheduleId===occurrence.scheduleId && r.scheduledAt)
     .map(record=>({record,actual:recordDateObject(record)}))
-    .filter(({record,actual})=>actual && actual-occurrence.at>=-60000 && actual-occurrence.at<=180*60000
-      && new Date(record.scheduledAt)-actual>60000 && Math.abs(actual-occurrence.at)<Math.abs(new Date(record.scheduledAt)-actual))
+    .filter(({record,actual})=>actual && actual-occurrence.at>=-15*60000 && actual-occurrence.at<=180*60000
+      && new Date(record.scheduledAt)-actual>15*60000 && Math.abs(actual-occurrence.at)<Math.abs(new Date(record.scheduledAt)-actual))
     .sort((a,b)=>Math.abs(a.actual-occurrence.at)-Math.abs(b.actual-occurrence.at));
   const candidate=candidates[0];
   if (!candidate || (candidates[1] && Math.abs(candidates[1].actual-occurrence.at)===Math.abs(candidate.actual-occurrence.at))) return null;
@@ -2944,7 +2983,7 @@ async function saveEdit() {
       // Notes-only edits preserve links, unless the user explicitly repairs a clear mismatch.
       const match=matchScheduledOccurrence(draft,180,{excludeRecordId:record.id});
       const actual=recordDateObject(draft);
-      if (match && actual && new Date(previous.scheduledAt)-actual>60000 && match.at-actual<=60000
+      if (match && actual && new Date(previous.scheduledAt)-actual>15*60000 && match.at-actual<=15*60000
         && Math.abs(match.at-actual)<Math.abs(new Date(previous.scheduledAt)-actual)) {
         const review={record:previous,occurrence:match,actual};
         if (await confirmReleasedOccurrenceReview(review)) {
@@ -3227,6 +3266,7 @@ async function applyPendingImport() {
       if (window.MMNative?.isIOS && typeof window.MMNative?.resetWatchSynchronizationState === 'function') {
         const reset = await window.MMNative.resetWatchSynchronizationState(resetAt);
         if (reset?.reset !== true) throw new Error('Falha ao redefinir a fila nativa antes da importação por substituição.');
+        lastNativeMedicinesSignature = null;
       }
       state.records = pendingImport.records;
       state.medicines = buildImportedMedicineList("replace", pendingImport);
@@ -3767,6 +3807,7 @@ async function clearAllData() {
     if (window.MMNative?.isIOS && typeof window.MMNative?.resetWatchSynchronizationState === 'function') {
       const reset = await window.MMNative.resetWatchSynchronizationState(resetAt);
       if (reset?.reset !== true) throw new Error('Falha ao redefinir a sincronização nativa antes de apagar os dados.');
+      lastNativeMedicinesSignature = null;
     }
 
     state = { version:2, records:[], medicines:[...DEFAULT_MEDICINES], schedules:[], remindersEnabled:true };

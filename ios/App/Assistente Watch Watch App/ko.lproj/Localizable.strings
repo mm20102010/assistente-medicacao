@@ -5,3 +5,13 @@
 "queued" = "대기열";
 "saveFailed" = "저장할 수 없습니다";
 "registeredFormat" = "%@ 기록됨";
+"chooseDose" = "어느 예정 복약인가요?";
+"actualTime" = "실제 복약 시간";
+"adjustTime" = "날짜 및 시간 수정";
+"earlyWarning" = "조기 기록 시 알림이 취소됩니다. 확인하시겠습니까?";
+"cancel" = "취소";
+"save" = "기록";
+"day" = "날짜";
+"hour" = "시";
+"eventual" = "일정 외 기록";
+"unavailable" = "복약 일정이 변경되었습니다. 확인 후 다시 시도하세요.";

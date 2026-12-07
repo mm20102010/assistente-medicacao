@@ -9,6 +9,78 @@ private enum RecordDateCodec {
         return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
 }
+// Same association policy as the iPhone: 15 min early / 180 min late.
+struct WatchDose: Identifiable, Equatable {
+    let scheduleId: String
+    let medicine: String
+    let at: Date
+    let intervalMinutes: Int
+
+    var id: String { "\(scheduleId)|\(Int64((at.timeIntervalSince1970 * 1000).rounded()))" }
+    var scheduledAt: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: at)
+    }
+}
+
+struct WatchCheckinRequest: Identifiable {
+    let id = UUID()
+    let medicine: String
+    let choices: [WatchDose]
+    let notification: WatchDose?
+    let actual: Date
+}
+
+enum WatchCheckinPolicy {
+    enum Decision: Equatable {
+        case direct(WatchDose?)
+        case review([WatchDose])
+    }
+
+    static func key(_ value: String) -> String {
+        value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt-BR"))
+    }
+
+    static func minute(_ value: Date) -> Date {
+        Date(timeIntervalSince1970: floor(value.timeIntervalSince1970 / 60) * 60)
+    }
+
+    static func isEarly(_ dose: WatchDose, at actual: Date) -> Bool {
+        dose.at.timeIntervalSince(minute(actual)) > 15 * 60
+    }
+
+    static func decision(medicine: String, at actual: Date, doses: [WatchDose], notification: WatchDose? = nil) -> Decision {
+        let now = minute(actual)
+        let matching = doses.filter { key($0.medicine) == key(medicine) }.sorted { $0.at < $1.at }
+        let recent = matching.filter {
+            let delta = now.timeIntervalSince($0.at)
+            return delta >= -15 * 60 && delta <= Double(max(1440, $0.intervalMinutes)) * 60
+        }
+        let next = matching.first { $0.at >= now }
+        let context = notification.flatMap { n in key(n.medicine) == key(medicine) ? n : nil }
+        let contextIsOpen = context.map { n in matching.contains { $0.id == n.id } } ?? false
+        let late = recent.contains { now.timeIntervalSince($0.at) > 180 * 60 }
+        let contextNeedsReview = context.map { !contextIsOpen || isEarly($0, at: now) || now.timeIntervalSince($0.at) > 180 * 60 } ?? false
+        if late || contextNeedsReview {
+            var choices = recent
+            for candidate in [context, next].compactMap({ $0 }) where !choices.contains(where: { $0.id == candidate.id }) {
+                choices.append(candidate)
+            }
+            return .review(choices.sorted { $0.at < $1.at })
+        }
+        if let context { return .direct(context) }
+        let nearest = recent.filter { now.timeIntervalSince($0.at) <= 180 * 60 }.min {
+            let a = abs($0.at.timeIntervalSince(now)), b = abs($1.at.timeIntervalSince(now))
+            return a == b ? $0.at < $1.at : a < b
+        }
+        if let nearest { return .direct(nearest) }
+        if let next { return .review([next]) }
+        return .direct(nil)
+    }
+}
+
 import Combine
 
 @MainActor
@@ -22,6 +94,9 @@ final class WatchSessionManager: NSObject, ObservableObject {
     @Published private(set) var nextScheduledAt: Date? = nil
     @Published var deliveryMessage: String?
     @Published var notificationConfirmationMedicine: String?
+    @Published var checkinRequest: WatchCheckinRequest?
+    private let claimedDosesKey = "mm.assistente.watch.claimedDoses.v1"
+    private let cachedWatchStateKey = "mm.assistente.watch.cachedState.v1"
 
     private struct MedicationEvent: Codable, Equatable {
         let id: String
@@ -31,6 +106,8 @@ final class WatchSessionManager: NSObject, ObservableObject {
         let localTime: String
         let scheduleId: String?
         let scheduledAt: String?
+        let associationExplicit: Bool?
+        let registeredAt: String?
 
         var dictionary: [String: Any] {
             var payload: [String: Any] = [
@@ -43,6 +120,8 @@ final class WatchSessionManager: NSObject, ObservableObject {
             ]
             if let scheduleId, !scheduleId.isEmpty { payload["scheduleId"] = scheduleId }
             if let scheduledAt, !scheduledAt.isEmpty { payload["scheduledAt"] = scheduledAt }
+            if let associationExplicit { payload["associationExplicit"] = associationExplicit }
+            if let registeredAt { payload["registeredAt"] = registeredAt }
             return payload
         }
     }
@@ -75,6 +154,9 @@ final class WatchSessionManager: NSObject, ObservableObject {
         session.delegate = self
         session.activate()
 
+        if let cached = UserDefaults.standard.dictionary(forKey: cachedWatchStateKey) {
+            apply(context: cached)
+        }
         apply(context: session.receivedApplicationContext)
     }
 
@@ -82,19 +164,20 @@ final class WatchSessionManager: NSObject, ObservableObject {
         texts[key] ?? Bundle.main.localizedString(forKey: key, value: fallback, table: nil)
     }
 
+    private var openDoses: [WatchDose] {
+        projectionOccurrences.compactMap { item in
+            guard let id = item["scheduleId"], !id.isEmpty,
+                  let medicine = item["medicine"], !medicine.isEmpty,
+                  let at = RecordDateCodec.date(from: item["at"] ?? "") else { return nil }
+            return WatchDose(scheduleId: id, medicine: medicine, at: at,
+                             intervalMinutes: Int(item["intervalMinutes"] ?? "") ?? 1440)
+        }
+    }
+
     func registerMedication(_ rawMedicine: String) {
         let medicine = Self.normalizedMedicine(rawMedicine)
-        guard !medicine.isEmpty else { return }
-
-        let event = makeMedicationEvent(medicine: medicine)
-
-        guard appendPendingEvent(event) else {
-            showDeliveryMessage(text("saveFailed", fallback: "Não foi possível salvar"))
-            return
-        }
-        applyOptimisticProjection(for: medicine, at: Date())
-        showDeliveryMessage(text("sending", fallback: "Enviando…"))
-        transmit(event)
+        guard !medicine.isEmpty, checkinRequest == nil else { return }
+        beginCheckin(medicine: medicine, notification: nil)
     }
 
     func registerScheduledMedicationFromNotification(
@@ -104,23 +187,74 @@ final class WatchSessionManager: NSObject, ObservableObject {
     ) {
         let medicine = Self.normalizedMedicine(rawMedicine)
         let scheduleId = rawScheduleId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scheduledAt = rawScheduledAt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !medicine.isEmpty, !scheduleId.isEmpty, RecordDateCodec.date(from: scheduledAt) != nil else { return }
-
-        let event = makeMedicationEvent(
-            medicine: medicine,
-            scheduleId: String(scheduleId.prefix(100)),
-            scheduledAt: String(scheduledAt.prefix(64))
-        )
-        guard appendPendingEvent(event) else {
-            showDeliveryMessage(text("saveFailed", fallback: "Não foi possível salvar"))
+        guard !medicine.isEmpty, !scheduleId.isEmpty, let at = RecordDateCodec.date(from: rawScheduledAt), checkinRequest == nil else { return }
+        let dose = WatchDose(scheduleId: String(scheduleId.prefix(100)), medicine: medicine, at: at, intervalMinutes: 1440)
+        guard !claimedDoseIDs().contains(dose.id) else {
+            showDeliveryMessage(text("unavailable", fallback: "A dose mudou. Confira e tente novamente."), dismissAfter: 3)
             return
         }
+        beginCheckin(medicine: medicine, notification: dose)
+    }
 
-        quietEventIDs.insert(event.id)
-        applyOptimisticProjection(scheduleId: scheduleId, scheduledAt: scheduledAt, medicine: medicine)
-        showNotificationConfirmation(medicine: medicine)
+    private func beginCheckin(medicine: String, notification: WatchDose?) {
+        let now = Date()
+        switch WatchCheckinPolicy.decision(medicine: medicine, at: now, doses: openDoses, notification: notification) {
+        case .direct(let dose):
+            _ = commitMedication(medicine: medicine, actual: now, dose: dose, notification: notification != nil)
+        case .review(let choices):
+            checkinRequest = WatchCheckinRequest(medicine: medicine, choices: choices, notification: notification, actual: WatchCheckinPolicy.minute(now))
+        }
+    }
+
+    func finishCheckin(_ request: WatchCheckinRequest, actual: Date, dose: WatchDose?, confirmedEarly: Bool) -> Bool {
+        guard checkinRequest?.id == request.id, actual <= Date() else { return false }
+        if let dose {
+            guard request.choices.contains(where: { $0.id == dose.id }), !claimedDoseIDs().contains(dose.id),
+                  openDoses.contains(where: { $0.id == dose.id }) || request.notification?.id == dose.id else {
+                checkinRequest = nil
+                showDeliveryMessage(text("unavailable", fallback: "A dose mudou. Confira e tente novamente."), dismissAfter: 3)
+                return false
+            }
+            guard !WatchCheckinPolicy.isEarly(dose, at: actual) || confirmedEarly else { return false }
+        }
+        guard commitMedication(medicine: request.medicine, actual: actual, dose: dose, notification: request.notification != nil) else { return false }
+        checkinRequest = nil
+        return true
+    }
+
+    private func commitMedication(medicine: String, actual: Date, dose: WatchDose?, notification: Bool) -> Bool {
+        if let dose, claimedDoseIDs().contains(dose.id) { return false }
+        let event = makeMedicationEvent(medicine: medicine, actual: actual, scheduleId: dose?.scheduleId, scheduledAt: dose?.scheduledAt)
+        guard appendPendingEvent(event) else {
+            showDeliveryMessage(text("saveFailed", fallback: "Não foi possível salvar"))
+            return false
+        }
+        if let dose {
+            var claims = UserDefaults.standard.dictionary(forKey: claimedDosesKey) as? [String: Double] ?? [:]
+            claims[dose.id] = Date().timeIntervalSince1970
+            UserDefaults.standard.set(claims, forKey: claimedDosesKey)
+            applyOptimisticProjection(scheduleId: dose.scheduleId, scheduledAt: dose.scheduledAt, medicine: medicine)
+        }
+        if notification {
+            quietEventIDs.insert(event.id)
+            showNotificationConfirmation(medicine: medicine)
+        } else {
+            showDeliveryMessage(text("sending", fallback: "Enviando…"))
+        }
         transmit(event)
+        return true
+    }
+
+    private func claimedDoseIDs() -> Set<String> {
+        let now = Date().timeIntervalSince1970
+        let claims = UserDefaults.standard.dictionary(forKey: claimedDosesKey) as? [String: Double] ?? [:]
+        var result = Set(claims.filter { now - $0.value <= 72 * 3600 }.keys)
+        for event in loadPendingEvents() {
+            if let id = event.scheduleId, let at = RecordDateCodec.date(from: event.scheduledAt ?? "") {
+                result.insert(WatchDose(scheduleId: id, medicine: event.medicine, at: at, intervalMinutes: 1440).id)
+            }
+        }
+        return result
     }
 
     private static func normalizedMedicine(_ rawMedicine: String) -> String {
@@ -179,11 +313,13 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     private func makeMedicationEvent(
         medicine: String,
+        actual: Date,
         scheduleId: String? = nil,
         scheduledAt: String? = nil
     ) -> MedicationEvent {
-        let now = Date()
-        let calendar = Calendar.current
+        let now = actual
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
 
         let year = calendar.component(
             .year,
@@ -226,7 +362,9 @@ final class WatchSessionManager: NSObject, ObservableObject {
                 minute
             ),
             scheduleId: scheduleId,
-            scheduledAt: scheduledAt
+            scheduledAt: scheduledAt,
+            associationExplicit: true,
+            registeredAt: ISO8601DateFormatter().string(from: Date())
         )
     }
 
@@ -253,7 +391,16 @@ final class WatchSessionManager: NSObject, ObservableObject {
         if incomingRevision == 0, lastRevision > 0 { return }
         if incomingRevision > 0, incomingRevision < lastRevision { return }
 
+        // Cache the accepted snapshot before advancing its revision; after an offline restart
+        // the WCSession context may lag behind the most recent interactive message.
+        if PropertyListSerialization.propertyList(context, isValidFor: .binary) {
+            UserDefaults.standard.set(context, forKey: cachedWatchStateKey)
+        }
         if sourceChanged {
+            if !lastSourceID.isEmpty {
+                checkinRequest = nil
+                UserDefaults.standard.removeObject(forKey: claimedDosesKey)
+            }
             retireStateSourceID(lastSourceID)
             UserDefaults.standard.set(incomingSourceID, forKey: lastAppliedStateSourceIDKey)
             UserDefaults.standard.set(0, forKey: lastAppliedStateRevisionKey)
@@ -279,13 +426,22 @@ final class WatchSessionManager: NSObject, ObservableObject {
         if let projection = context["projection"] as? [String: Any] {
             if let value = projection["todayPlanned"] as? Int { todayPlanned = value }
             if let value = projection["todayTaken"] as? Int { todayTaken = value }
-            if let value = projection["nextScheduledAt"] as? String { nextScheduledAt = ISO8601DateFormatter().date(from:value) }
+            nextScheduledAt = (projection["nextScheduledAt"] as? String).flatMap(RecordDateCodec.date(from:))
             if let raw = projection["occurrences"] as? [[String: Any]] {
                 projectionOccurrences = raw.map { [
                     "scheduleId": String($0["scheduleId"] as? String ?? ""),
                     "medicine": String($0["medicine"] as? String ?? ""),
-                    "at": String($0["at"] as? String ?? "")
+                    "at": String($0["at"] as? String ?? ""),
+                    "intervalMinutes": String($0["intervalMinutes"] as? Int ?? 1440)
                 ] }
+                let authoritative = Set(openDoses.map(\.id))
+                let now = Date().timeIntervalSince1970
+                let claims = UserDefaults.standard.dictionary(forKey: claimedDosesKey) as? [String: Double] ?? [:]
+                UserDefaults.standard.set(claims.filter { authoritative.contains($0.key) && now - $0.value <= 72 * 3600 }, forKey: claimedDosesKey)
+                let locallyClaimed = claimedDoseIDs()
+                for dose in openDoses where locallyClaimed.contains(dose.id) {
+                    applyOptimisticProjection(scheduleId: dose.scheduleId, scheduledAt: dose.scheduledAt, medicine: dose.medicine, publish: false)
+                }
             }
             publishAssistenteComplicationSnapshot()
         }
@@ -293,32 +449,16 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
 
 
-    private func applyOptimisticProjection(scheduleId: String, scheduledAt: String, medicine: String) {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: scheduledAt) ?? RecordDateCodec.date(from: scheduledAt) else { return }
+    private func applyOptimisticProjection(scheduleId: String, scheduledAt: String, medicine: String, publish: Bool = true) {
+        guard let date = RecordDateCodec.date(from: scheduledAt) else { return }
         guard let index = projectionOccurrences.firstIndex(where: {
-            $0["scheduleId"] == scheduleId && RecordDateCodec.date(from: $0["at"] ?? "")?.timeIntervalSince1970 == date.timeIntervalSince1970
+            $0["scheduleId"] == scheduleId && RecordDateCodec.date(from: $0["at"] ?? "").map { abs($0.timeIntervalSince(date)) < 0.0005 } == true
         }) else { return }
         projectionOccurrences.remove(at: index)
         let calendar = Calendar.current
         if calendar.isDate(date, inSameDayAs: Date()) { todayTaken = min(todayPlanned, todayTaken + 1) }
         nextScheduledAt = projectionOccurrences.compactMap { $0["at"].flatMap(RecordDateCodec.date(from:)) }.filter { $0 > Date() }.sorted().first
-        publishAssistenteComplicationSnapshot()
-    }
-
-    private func applyOptimisticProjection(for medicine: String, at now: Date) {
-        let formatter = ISO8601DateFormatter()
-        let candidates = projectionOccurrences.compactMap { item -> (Date, String)? in
-            guard item["medicine"]?.caseInsensitiveCompare(medicine) == .orderedSame,
-                  let raw = item["at"], let date = formatter.date(from: raw) else { return nil }
-            return (date, item["scheduleId"] ?? "")
-        }.filter { abs($0.0.timeIntervalSince(now)) <= 3 * 3600 }
-        guard let matched = candidates.min(by: { abs($0.0.timeIntervalSince(now)) < abs($1.0.timeIntervalSince(now)) }) else { return }
-        let calendar = Calendar.current
-        if calendar.isDate(matched.0, inSameDayAs: now) { todayTaken = min(todayPlanned, todayTaken + 1) }
-        if let index = projectionOccurrences.firstIndex(where: { $0["scheduleId"] == matched.1 && $0["at"] == formatter.string(from: matched.0) }) { projectionOccurrences.remove(at: index) }
-        nextScheduledAt = projectionOccurrences.compactMap { $0["at"].flatMap(formatter.date(from:)) }.filter { $0 > now }.sorted().first
-        publishAssistenteComplicationSnapshot()
+        if publish { publishAssistenteComplicationSnapshot() }
     }
 
     private func publishAssistenteComplicationSnapshot() {
@@ -356,8 +496,10 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
         UserDefaults.standard.set(rawResetAt, forKey: synchronizationResetAtKey)
         guard UserDefaults.standard.string(forKey: synchronizationResetAtKey) == rawResetAt else { return }
+        checkinRequest = nil
+        UserDefaults.standard.removeObject(forKey: claimedDosesKey)
         let retained = loadPendingEvents().filter { event in
-            guard let occurred = RecordDateCodec.date(from: event.occurredAt) else { return false }
+            guard let occurred = RecordDateCodec.date(from: event.registeredAt ?? event.occurredAt) else { return false }
             return occurred > incoming
         }
         _ = savePendingEvents(retained)

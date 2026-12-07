@@ -5,3 +5,13 @@
 "queued" = "Na fila";
 "saveFailed" = "Não foi possível salvar";
 "registeredFormat" = "%@ registrado";
+"chooseDose" = "Qual dose tomou?";
+"actualTime" = "Horário da tomada";
+"adjustTime" = "Ajustar data e hora";
+"earlyWarning" = "Baixa antecipada: o lembrete será cancelado. Confirma?";
+"cancel" = "Cancelar";
+"save" = "Registrar";
+"day" = "Data";
+"hour" = "Hora";
+"eventual" = "Registro eventual";
+"unavailable" = "A dose mudou. Confira e tente novamente.";

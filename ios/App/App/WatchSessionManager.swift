@@ -25,6 +25,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         let localTime: String
         let scheduleId: String?
         let scheduledAt: String?
+        let associationExplicit: Bool?
+        let registeredAt: String?
 
         var dictionary: [String: Any] {
             var payload: [String: Any] = [
@@ -37,6 +39,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             ]
             if let scheduleId, !scheduleId.isEmpty { payload["scheduleId"] = scheduleId }
             if let scheduledAt, !scheduledAt.isEmpty { payload["scheduledAt"] = scheduledAt }
+            if let associationExplicit { payload["associationExplicit"] = associationExplicit }
+            if let registeredAt { payload["registeredAt"] = registeredAt }
             return payload
         }
     }
@@ -103,11 +107,12 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         let normalizedMedicines = Self.normalizedMedicines(medicines)
         let normalizedLocale = Self.compactString(locale, maxLength: 20)
         let normalizedTexts = Self.normalizedTexts(texts)
+        let normalizedProjection = Self.normalizedProjection(projection)
         stateQueue.sync {
             latestMedicines = normalizedMedicines
             latestLocale = normalizedLocale
             latestTexts = normalizedTexts
-            latestProjection = projection
+            latestProjection = normalizedProjection
             _ = nextStateRevisionLocked()
         }
         return sendLatestWatchState()
@@ -186,14 +191,17 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             guard UserDefaults.standard.string(forKey: synchronizationResetAtKey) == resetAt else { return false }
 
             let retained = loadPendingEvents().filter { event in
-                guard let occurred = RecordDateCodec.date(from: event.occurredAt) else { return false }
+                guard let occurred = RecordDateCodec.date(from: event.registeredAt ?? event.occurredAt) else { return false }
                 return occurred > cutoff
             }
             return savePendingEvents(retained)
         }
 
         if persisted {
-            stateQueue.sync { _ = nextStateRevisionLocked() }
+            stateQueue.sync {
+                latestProjection = Self.normalizedProjection([:])
+                _ = nextStateRevisionLocked()
+            }
             _ = sendLatestWatchState()
         }
         return persisted
@@ -245,6 +253,21 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         return result
     }
 
+    private static func normalizedProjection(_ raw: [String: Any]) -> [String: Any] {
+        let occurrences: [[String: Any]] = (raw["occurrences"] as? [[String: Any]] ?? []).compactMap { item in
+            let id = compactString(item["scheduleId"] as? String ?? "", maxLength: 100)
+            let medicine = compactString(item["medicine"] as? String ?? "", maxLength: 80)
+            let at = compactString(item["at"] as? String ?? "", maxLength: 64)
+            guard !id.isEmpty, !medicine.isEmpty, RecordDateCodec.date(from: at) != nil else { return nil }
+            return ["scheduleId": id, "medicine": medicine, "at": at,
+                    "intervalMinutes": min(14880, max(60, item["intervalMinutes"] as? Int ?? 1440))]
+        }
+        let next = compactString(raw["nextScheduledAt"] as? String ?? "", maxLength: 64)
+        return ["occurrences": occurrences, "todayPlanned": max(0, raw["todayPlanned"] as? Int ?? 0),
+                "todayTaken": max(0, raw["todayTaken"] as? Int ?? 0),
+                "nextScheduledAt": RecordDateCodec.date(from: next) == nil ? "" : next]
+    }
+
     private static func normalizedMedicationEvent(from payload: [String: Any]) -> MedicationEvent? {
         guard (payload["type"] as? String) == "medicationTaken" else { return nil }
 
@@ -262,6 +285,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         guard localTime.range(of: #"^\d{2}:\d{2}$"#, options: .regularExpression) != nil else { return nil }
         if !scheduledAt.isEmpty, RecordDateCodec.date(from: scheduledAt) == nil { return nil }
 
+        let registeredAt = compactString(payload["registeredAt"] as? String ?? "", maxLength: 64)
+        if !registeredAt.isEmpty, RecordDateCodec.date(from: registeredAt) == nil { return nil }
         return MedicationEvent(
             id: id,
             medicine: medicine,
@@ -269,7 +294,9 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             localDate: localDate,
             localTime: localTime,
             scheduleId: scheduleId.isEmpty ? nil : scheduleId,
-            scheduledAt: scheduledAt.isEmpty ? nil : scheduledAt
+            scheduledAt: scheduledAt.isEmpty ? nil : scheduledAt,
+            associationExplicit: payload["associationExplicit"] as? Bool,
+            registeredAt: registeredAt.isEmpty ? nil : registeredAt
         )
     }
 
@@ -297,7 +324,7 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     private func isAtOrBeforeSynchronizationReset(_ event: MedicationEvent) -> Bool {
         guard let resetAt = UserDefaults.standard.string(forKey: synchronizationResetAtKey),
               let cutoff = RecordDateCodec.date(from: resetAt),
-              let occurred = RecordDateCodec.date(from: event.occurredAt) else {
+              let occurred = RecordDateCodec.date(from: event.registeredAt ?? event.occurredAt) else {
             return false
         }
         return occurred <= cutoff
@@ -379,7 +406,7 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         }
 
         let snapshot = stateQueue.sync {
-            (medicines: latestMedicines, locale: latestLocale, texts: latestTexts, revision: latestStateRevision)
+            (medicines: latestMedicines, locale: latestLocale, texts: latestTexts, projection: latestProjection, revision: latestStateRevision)
         }
         guard !snapshot.medicines.isEmpty else { return false }
 
@@ -389,7 +416,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             "stateRevision": snapshot.revision,
             "medicines": snapshot.medicines,
             "locale": snapshot.locale,
-            "texts": snapshot.texts
+            "texts": snapshot.texts,
+            "projection": snapshot.projection
         ]
         if let resetAt = UserDefaults.standard.string(forKey: synchronizationResetAtKey) {
             context["syncResetAt"] = resetAt

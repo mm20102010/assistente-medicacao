@@ -5,3 +5,13 @@
 "queued" = "In Warteschlange";
 "saveFailed" = "Speichern fehlgeschlagen";
 "registeredFormat" = "%@ erfasst";
+"chooseDose" = "Welche Dosis wurde eingenommen?";
+"actualTime" = "Einnahmezeit";
+"adjustTime" = "Datum und Uhrzeit ändern";
+"earlyWarning" = "Vorzeitiger Eintrag: Die Erinnerung wird gelöscht. Bestätigen?";
+"cancel" = "Abbrechen";
+"save" = "Erfassen";
+"day" = "Datum";
+"hour" = "Stunde";
+"eventual" = "Eintrag ohne Plan";
+"unavailable" = "Die Dosis wurde geändert. Bitte prüfen und erneut versuchen.";
