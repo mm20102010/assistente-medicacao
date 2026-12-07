@@ -1,6 +1,6 @@
 "use strict";
 
-const APP_VERSION = "1.0.6";
+const APP_VERSION = "1.0.7";
 const I18N = window.MMI18n;
 const tr = (key, vars = {}) => I18N?.t(key, vars) ?? key;
 const trSource = (text, vars = {}) => I18N?.translateSource(text, vars) ?? String(text ?? "");
@@ -22,7 +22,7 @@ const DEFAULT_MEDICINES = [
 const DEFAULT_RELIEF = "Não definido";
 const RELIEF_PRESET_VALUES = ["30 minutos", "1 hora", "2 horas", "3 horas", "Sem alívio", "Não definido"];
 const HISTORY_RENDER_BATCH = 250;
-const DIAGNOSTIC_REVISION = '1.0.6';
+const DIAGNOSTIC_REVISION = '1.0.7';
 const DIAGNOSTIC_MODE_KEY = 'assistente.diagnosticMode.v1';
 const DIAGNOSTIC_TRACE_KEY = 'assistente.diagnosticTrace.v1';
 const DIAGNOSTIC_TRACE_LIMIT = 500;
@@ -346,6 +346,7 @@ function sanitizeRecord(record) {
     relief,
     scheduleId: scheduledAt ? scheduleId : "",
     scheduledAt,
+    ...(!scheduledAt && record.scheduleLinkDeclined===true ? {scheduleLinkDeclined:true} : {}),
     createdAt: cleanField(record.createdAt) || new Date().toISOString(),
     updatedAt: cleanField(record.updatedAt) || new Date().toISOString()
   };
@@ -473,7 +474,7 @@ function repairNearScheduleAssociations() {
   const used=new Set(state.records.map(recordScheduledOccurrenceKey).filter(Boolean));
   const ordered=[...state.records].sort((a,b)=>(recordDateObject(a)?.getTime()||0)-(recordDateObject(b)?.getTime()||0));
   for (const record of ordered) {
-    if (record.scheduleId && record.scheduledAt) continue;
+    if ((record.scheduleId && record.scheduledAt) || record.scheduleLinkDeclined===true) continue;
     const actual=recordDateObject(record); if(!actual) continue;
     const candidates=allScheduleOccurrences(new Date(actual.getTime()-60000),new Date(actual.getTime()+60001))
       .filter(o=>normalizeKey(o.medicine)===normalizeKey(record.medicine) && !used.has(scheduledOccurrenceKey(o.scheduleId,o.at)))
@@ -1083,7 +1084,7 @@ function cacheElements() {
     "exportSheet","exportFilterFrom","exportFilterTo","exportFilterFromDisplay","exportFilterToDisplay","exportPreviewClearBtn","exportRecords","confirmImageExportBtn","editId","editDateTime","editDateTimeDisplay",
     "editMedicine","editRelief","saveEditBtn","deleteRecordBtn","newMedicineInput",
     "addMedicineBtn","medicineManagerDoneBtn","medicinesList","analysisStartDate","analysisEndDate","analysisStartDateDisplay","analysisEndDateDisplay","analysisRefreshBtn","analysisImageBtn","analysisPreview","multiFilterDialog","multiFilterTitle","multiFilterSubtitle","multiFilterOptions","multiFilterClearBtn","reliefChoiceDialog","reliefChoiceText","confirmDialog","confirmTitle","confirmText",
-    "recordSavedDialog","recordSavedText","recordSavedOkBtn","importDialog","importSummary","confirmImportBtn","toast","fileInput","historyExportBtn","languageBtn","languageDialog","privacyPolicyBtn","supportBtn","supportDialog","supportEmailBtn","diagnosticModeToggle","privacyPolicySheet","privacyPolicyContent"
+    "lateCheckinDialog","lateCheckinOccurrence","lateCheckinDateTime","lateCheckinCopy","recordSavedDialog","recordSavedText","recordSavedOkBtn","importDialog","importSummary","confirmImportBtn","toast","fileInput","historyExportBtn","languageBtn","languageDialog","privacyPolicyBtn","supportBtn","supportDialog","supportEmailBtn","diagnosticModeToggle","privacyPolicySheet","privacyPolicyContent"
   ].forEach(id => els[id] = $(id));
 }
 
@@ -2679,7 +2680,102 @@ async function applyReliefPreset(preset) {
   }
 }
 
-async function resolveRecordScheduleAssociation(record, { promptFuture = true, excludeRecordId = '' } = {}) {
+// Recent unresolved doses are offered explicitly, never silently assigned outside
+// the existing automatic tolerance. Older dates can be entered in the record form.
+function recentOpenScheduledOccurrences(record, { excludeRecordId = '' } = {}) {
+  const actual=recordDateObject(record);
+  if (!actual) return [];
+  const medicineKey=normalizeKey(record.medicine);
+  // Look back 24h, or one full interval for longer-interval treatments.
+  // Limit each revision separately so an unrelated long interval cannot reopen old short-interval plans.
+  const matching=state.schedules.filter(s=>s.status!=='cancelled' && s.revisions.some(r=>normalizeKey(r.medicine)===medicineKey));
+  if (!matching.length) return [];
+  const used=usedScheduledOccurrenceKeys(excludeRecordId);
+  return matching.flatMap(schedule=>{
+    const revisions=new Map(schedule.revisions.map(r=>[r.id,r]));
+    const windowMinutes=Math.max(1440,...schedule.revisions.filter(r=>normalizeKey(r.medicine)===medicineKey).map(r=>r.intervalMinutes));
+    return scheduleOccurrences(schedule,new Date(actual.getTime()-windowMinutes*60000),new Date(actual.getTime()+60001))
+      .filter(o=>normalizeKey(o.medicine)===medicineKey && actual-o.at<=Math.max(1440,revisions.get(o.revisionId)?.intervalMinutes||0)*60000 && !used.has(scheduledOccurrenceKey(o.scheduleId,o.at)));
+  }).sort((a,b)=>a.at-b.at);
+}
+function lateCheckinCandidates(record, notificationOccurrence = null, options = {}) {
+  const actual=recordDateObject(record);
+  if (!actual) return [];
+  const recent=recentOpenScheduledOccurrences(record,options);
+  const matchingContext=notificationOccurrence && normalizeKey(notificationOccurrence.medicine)===normalizeKey(record.medicine)
+    && !isOccurrenceConsumed(notificationOccurrence,options.excludeRecordId);
+  const late=recent.some(o=>actual-o.at>180*60000);
+  const contextNeedsReview=matchingContext && (actual-notificationOccurrence.at>180*60000 || notificationOccurrence.at-actual>60000);
+  if (!late && !contextNeedsReview) return [];
+  const next=nextOpenScheduledOccurrence(record.medicine,actual,options);
+  const choices=new Map(recent.map(o=>[scheduledOccurrenceKey(o.scheduleId,o.at),o]));
+  for (const occurrence of [matchingContext?notificationOccurrence:null,next]) {
+    if (occurrence) choices.set(scheduledOccurrenceKey(occurrence.scheduleId,occurrence.at),occurrence);
+  }
+  return [...choices.values()].sort((a,b)=>a.at-b.at);
+}
+function occurrenceStillAvailable(occurrence, medicine, excludeRecordId = '') {
+  const current=scheduledOccurrenceFromNotificationContext({scheduleId:occurrence.scheduleId,medicine,scheduledAt:occurrence.at.toISOString()});
+  return Boolean(current && !isOccurrenceConsumed(current,excludeRecordId));
+}
+function askLateCheckin(record, candidates) {
+  const dialog=els.lateCheckinDialog;
+  const select=els.lateCheckinOccurrence;
+  const input=els.lateCheckinDateTime;
+  els.lateCheckinCopy.textContent=tr('assistant.lateCheckinCopy',{medicine:record.medicine});
+  input.value=joinLocalDateTime(record.date,record.time);
+  const option=(value,label)=>{const item=document.createElement('option');item.value=value;item.textContent=label;return item;};
+  select.replaceChildren(option('',tr('common.select')),
+    ...candidates.map((o,i)=>option(String(i),formatScheduleDate(o.at))),option('eventual',tr('assistant.eventualOption')));
+  select.value='';
+  dialog.returnValue='cancel';
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>{
+      if (dialog.returnValue!=='confirm') {resolve(null);return;}
+      const {date,time}=splitLocalDateTime(input.value);
+      const [year,month,day]=date.split('-').map(Number), [hour,minute]=time.split(':').map(Number);
+      if (!validDateParts(year,month,day) || !(hour>=0 && hour<=23 && minute>=0 && minute<=59) || !select.value || (select.value!=='eventual' && !candidates[Number(select.value)])) {resolve(null);return;}
+      resolve({date,time,occurrence:select.value==='eventual'?null:candidates[Number(select.value)]});
+    },{once:true});
+    dialog.showModal();
+  });
+}
+async function confirmEarlyScheduleAssociation(record, occurrence, { keepEventual = false } = {}) {
+  const cancelButton=els.confirmDialog?.querySelector?.('[value="cancel"]');
+  const previousCancel=cancelButton?.textContent || '';
+  if (cancelButton) cancelButton.textContent=tr(keepEventual?'assistant.keepEventual':'common.cancel');
+  if (els.confirmDialog) els.confirmDialog.returnValue='';
+  try {
+    return await confirmAction(tr('assistant.linkScheduleTitle'),
+      tr('assistant.earlyLinkWarning',{medicine:record.medicine,time:formatScheduleDate(occurrence.at),actual:formatScheduleDate(recordDateObject(record))}),
+      {confirmLabel:tr('assistant.linkScheduleConfirm')});
+  } finally {
+    if (cancelButton) cancelButton.textContent=previousCancel;
+  }
+}
+async function resolveLateCheckin(record, candidates, { excludeRecordId = '' } = {}) {
+  const choice=await askLateCheckin(record,candidates);
+  if (!choice) return {cancelled:true,prompted:true};
+  const draft={...record,date:choice.date,time:choice.time,scheduleId:'',scheduledAt:''};
+  const actual=recordDateObject(draft);
+  if (!actual) return {cancelled:true,prompted:true};
+  delete draft.scheduleLinkDeclined;
+  const occurrence=choice.occurrence;
+  if (occurrence) {
+    if (occurrence.at-actual>60000 && !await confirmEarlyScheduleAssociation(draft,occurrence)) return {cancelled:true,prompted:true};
+    if (!occurrenceStillAvailable(occurrence,draft.medicine,excludeRecordId)) {showToast(tr('assistant.linkUnavailable'));return {cancelled:true,prompted:true};}
+    draft.scheduleId=occurrence.scheduleId;
+    draft.scheduledAt=occurrence.at.toISOString();
+  } else { draft.scheduleLinkDeclined=true; }
+  Object.assign(record,draft);
+  if (occurrence) delete record.scheduleLinkDeclined;
+  return {linked:Boolean(record.scheduleId),prompted:true,occurrenceAt:record.scheduledAt,source:'late-checkin'};
+}
+async function resolveRecordScheduleAssociation(record, { promptFuture = true, excludeRecordId = '', offerLate = true } = {}) {
+  if (promptFuture && offerLate) {
+    const candidates=lateCheckinCandidates(record,null,{excludeRecordId});
+    if (candidates.length) return resolveLateCheckin(record,candidates,{excludeRecordId});
+  }
   annotateRecordWithSchedule(record, { excludeRecordId });
   if (record.scheduleId && record.scheduledAt) return { linked:true, prompted:false, occurrenceAt:record.scheduledAt };
   if (!promptFuture) return { linked:false, prompted:false };
@@ -2689,31 +2785,58 @@ async function resolveRecordScheduleAssociation(record, { promptFuture = true, e
   const next=nextOpenScheduledOccurrence(record.medicine, actual, { excludeRecordId });
   if (!next) return { linked:false, prompted:false };
   const deltaMs=next.at.getTime()-actual.getTime();
-  if (deltaMs<=60000) {
-    record.scheduleId=next.scheduleId;
-    record.scheduledAt=next.at.toISOString();
-    return { linked:true, prompted:false, occurrenceAt:record.scheduledAt };
+  if (deltaMs>60000 && !await confirmEarlyScheduleAssociation(record,next,{keepEventual:true})) {
+    if (els.confirmDialog && els.confirmDialog.returnValue!=='cancel') return {cancelled:true,prompted:true};
+    record.scheduleLinkDeclined=true;
+    return {linked:false,prompted:true};
   }
+  if (!occurrenceStillAvailable(next,record.medicine,excludeRecordId)) {showToast(tr('assistant.linkUnavailable'));return {cancelled:true,prompted:true};}
+  record.scheduleId=next.scheduleId;
+  record.scheduledAt=next.at.toISOString();
+  return {linked:true,prompted:deltaMs>60000,occurrenceAt:record.scheduledAt};
+}
 
-  const cancelButton=els.confirmDialog?.querySelector?.('[value="cancel"]');
-  const previousCancel=cancelButton?.textContent || '';
-  if (cancelButton) cancelButton.textContent=tr('assistant.keepEventual');
-  let confirmed=false;
-  try {
-    confirmed=await confirmAction(
-      tr('assistant.linkScheduleTitle'),
-      tr('assistant.linkScheduleCopy',{medicine:record.medicine,time:formatScheduleDate(next.at)}),
-      { confirmLabel:tr('assistant.linkScheduleConfirm') }
-    );
-  } finally {
-    if (cancelButton) cancelButton.textContent=previousCancel;
-  }
-  if (confirmed) {
-    record.scheduleId=next.scheduleId;
-    record.scheduledAt=next.at.toISOString();
-    return { linked:true, prompted:true, occurrenceAt:record.scheduledAt };
-  }
-  return { linked:false, prompted:true };
+// Review only a clearly premature link competing for a newly freed nearby dose.
+// Never shift unrelated or explicitly confirmed records without consent.
+function releasedOccurrenceReview(previous, replacement = null) {
+  const oldKey=recordScheduledOccurrenceKey(previous);
+  if (!oldKey || oldKey===recordScheduledOccurrenceKey(replacement)) return null;
+  const occurrence=scheduledOccurrenceFromNotificationContext({scheduleId:previous.scheduleId,medicine:previous.medicine,scheduledAt:previous.scheduledAt});
+  if (!occurrence || isOccurrenceConsumed(occurrence,previous.id)) return null;
+  const candidates=state.records.filter(r=>r.id!==previous.id && normalizeKey(r.medicine)===normalizeKey(previous.medicine) && r.scheduleId===occurrence.scheduleId && r.scheduledAt)
+    .map(record=>({record,actual:recordDateObject(record)}))
+    .filter(({record,actual})=>actual && actual-occurrence.at>=-60000 && actual-occurrence.at<=180*60000
+      && new Date(record.scheduledAt)-actual>60000 && Math.abs(actual-occurrence.at)<Math.abs(new Date(record.scheduledAt)-actual))
+    .sort((a,b)=>Math.abs(a.actual-occurrence.at)-Math.abs(b.actual-occurrence.at));
+  const candidate=candidates[0];
+  if (!candidate || (candidates[1] && Math.abs(candidates[1].actual-occurrence.at)===Math.abs(candidate.actual-occurrence.at))) return null;
+  return {record:candidate.record,occurrence,previousKey:recordScheduledOccurrenceKey(candidate.record),actual:candidate.actual};
+}
+async function confirmReleasedOccurrenceReview(review) {
+  if (!review) return false;
+  const {record,occurrence,actual}=review;
+  if (els.confirmDialog) els.confirmDialog.returnValue='';
+  return confirmAction(tr('assistant.linkScheduleTitle'),tr('assistant.reviewLinkCopy',{
+    medicine:record.medicine,actual:formatScheduleDate(actual),old:formatScheduleDate(new Date(record.scheduledAt)),time:formatScheduleDate(occurrence.at)
+  }),{confirmLabel:tr('common.confirm')});
+}
+function applyReleasedOccurrenceReview(review, confirmed) {
+  if (!confirmed || !review) return null;
+  const record=state.records.find(r=>r.id===review.record.id);
+  if (!record || recordScheduledOccurrenceKey(record)!==review.previousKey || recordDateObject(record)?.getTime()!==review.actual.getTime()
+    || !occurrenceStillAvailable(review.occurrence,record.medicine,record.id)) return null;
+  const before={...record};
+  const old=record.scheduledAt;
+  record.scheduleId=review.occurrence.scheduleId;
+  record.scheduledAt=review.occurrence.at.toISOString();
+  record.updatedAt=new Date().toISOString();
+  diagnosticTrace('SCHEDULE_ASSOCIATION_REVIEW_ACCEPTED',{eventId:record.id,previousScheduledAt:old,scheduledAt:record.scheduledAt});
+  return {before,after:{...record}};
+}
+function rollbackRecordReview(change) {
+  if (!change || dataResetInProgress) return;
+  const index=state.records.findIndex(r=>r.id===change.before.id);
+  if (index>=0 && JSON.stringify(sanitizeRecord(state.records[index]))===JSON.stringify(sanitizeRecord(change.after))) state.records[index]=change.before;
 }
 
 function showRecordSavedConfirmation(medicine, date, time) {
@@ -2755,21 +2878,25 @@ async function addRecord() {
   try {
     let association;
     const notificationOccurrence=scheduledOccurrenceFromNotificationContext();
-    if (notificationOccurrence && normalizeKey(notificationOccurrence.medicine)===normalizeKey(newRecord.medicine) && !isOccurrenceConsumed(notificationOccurrence)) {
+    const lateCandidates=lateCheckinCandidates(newRecord,notificationOccurrence);
+    if (lateCandidates.length) {
+      association=await resolveLateCheckin(newRecord,lateCandidates);
+    } else if (notificationOccurrence && normalizeKey(notificationOccurrence.medicine)===normalizeKey(newRecord.medicine) && !isOccurrenceConsumed(notificationOccurrence)) {
       newRecord.scheduleId=notificationOccurrence.scheduleId;
       newRecord.scheduledAt=notificationOccurrence.at.toISOString();
       association={linked:true,prompted:false,occurrenceAt:newRecord.scheduledAt,source:'notification'};
     } else {
-      association=await resolveRecordScheduleAssociation(newRecord,{promptFuture:true});
+      association=await resolveRecordScheduleAssociation(newRecord,{promptFuture:true,offerLate:false});
     }
+    if (association.cancelled) return;
     state.records.push(newRecord);
     await saveState({ reason:'iphone-add-record' });
-    diagnosticTrace('IPHONE_RECORD_PERSISTED', { eventId:newRecord.id, medicine:newRecord.medicine, scheduleId:newRecord.scheduleId||null, scheduledAt:newRecord.scheduledAt||null, prompted:Boolean(association.prompted) });
+    diagnosticTrace('IPHONE_RECORD_PERSISTED', { eventId:newRecord.id, medicine:newRecord.medicine, scheduleId:newRecord.scheduleId||null, scheduledAt:newRecord.scheduledAt||null, prompted:Boolean(association.prompted), source:association.source||null, date:newRecord.date, time:newRecord.time });
     renderAll();
     if (typeof reconcileMedicationNotifications === 'function') { try { await reconcileMedicationNotifications(); } catch (notificationError) { console.warn('Falha ao reconciliar lembretes após registro:', notificationError); } }
     clearScheduledNotificationContext();
     setNow();
-    showRecordSavedConfirmation(medicine, date, time);
+    showRecordSavedConfirmation(medicine, newRecord.date, newRecord.time);
   } catch (error) {
     state.records = state.records.filter(record => record.id !== newRecord.id);
     diagnosticTrace('IPHONE_RECORD_PERSIST_ERROR', { eventId:newRecord.id, message:String(error?.message || error) });
@@ -2796,6 +2923,7 @@ function openEdit(recordId, focusRelief = false) {
 }
 
 async function saveEdit() {
+  if (recordSaveInProgress) return;
   const record = state.records.find(r => r.id === els.editId.value);
   if (!record) return;
   const { date, time } = splitLocalDateTime(els.editDateTime.value);
@@ -2803,20 +2931,58 @@ async function saveEdit() {
     showToast(tr('error.fillRecord'));
     return;
   }
-  record.date = date;
-  record.time = time;
-  record.rawDate = "";
-  record.medicine = cleanField(els.editMedicine.value);
-  record.relief = canonicalEditedRelief(els.editRelief.value);
-  record.updatedAt = new Date().toISOString();
-  await resolveRecordScheduleAssociation(record,{promptFuture:true,excludeRecordId:record.id});
-  state.medicines = uniqueMedicines([...state.medicines, record.medicine]);
-  await saveState({ reason:'edit-record' });
-  diagnosticTrace('RECORD_EDITED', { eventId:record.id, scheduleId:record.scheduleId||null, scheduledAt:record.scheduledAt||null });
-  closeSheet();
-  renderAll();
-  await reconcileMedicationNotifications();
-  showToast(tr('status.updated'));
+  recordSaveInProgress=true;
+  try {
+    const previous={...record};
+    const draft={...record,date,time,rawDate:'',medicine:cleanField(els.editMedicine.value),relief:canonicalEditedRelief(els.editRelief.value),updatedAt:new Date().toISOString()};
+    const timingChanged=date!==previous.date || time!==previous.time || normalizeKey(draft.medicine)!==normalizeKey(previous.medicine);
+    if (timingChanged) {
+      delete draft.scheduleLinkDeclined;
+      const result=await resolveRecordScheduleAssociation(draft,{promptFuture:true,excludeRecordId:record.id});
+      if (result.cancelled) return;
+    } else if (previous.scheduleId && previous.scheduledAt) {
+      // Notes-only edits preserve links, unless the user explicitly repairs a clear mismatch.
+      const match=matchScheduledOccurrence(draft,180,{excludeRecordId:record.id});
+      const actual=recordDateObject(draft);
+      if (match && actual && new Date(previous.scheduledAt)-actual>60000 && match.at-actual<=60000
+        && Math.abs(match.at-actual)<Math.abs(new Date(previous.scheduledAt)-actual)) {
+        const review={record:previous,occurrence:match,actual};
+        if (await confirmReleasedOccurrenceReview(review)) {
+          if (!occurrenceStillAvailable(match,draft.medicine,record.id)) {showToast(tr('assistant.linkUnavailable'));return;}
+          draft.scheduleId=match.scheduleId;
+          draft.scheduledAt=match.at.toISOString();
+        }
+      }
+    }
+    const review=releasedOccurrenceReview(previous,draft);
+    const confirmed=await confirmReleasedOccurrenceReview(review);
+    const current=state.records.find(r=>r.id===record.id);
+    if (!current || JSON.stringify(current)!==JSON.stringify(previous)) {showToast(tr('assistant.linkUnavailable'));return;}
+    if (recordScheduledOccurrenceKey(draft)!==recordScheduledOccurrenceKey(previous) && draft.scheduleId) {
+      const occurrence={scheduleId:draft.scheduleId,at:new Date(draft.scheduledAt)};
+      if (!occurrenceStillAvailable(occurrence,draft.medicine,record.id)) {showToast(tr('assistant.linkUnavailable'));return;}
+    }
+    Object.assign(current,draft);
+    if (!draft.scheduleLinkDeclined) delete current.scheduleLinkDeclined;
+    const change=applyReleasedOccurrenceReview(review,confirmed);
+    const edited={before:previous,after:{...current}};
+    state.medicines = uniqueMedicines([...state.medicines, current.medicine]);
+    try { await saveState({ reason:'edit-record' }); }
+    catch (error) {
+      rollbackRecordReview(edited);
+      rollbackRecordReview(change);
+      diagnosticTrace('RECORD_EDIT_PERSIST_ERROR',{eventId:current.id,message:String(error?.message||error)});
+      showToast(tr('error.recordSave'));
+      return;
+    }
+    diagnosticTrace('RECORD_EDITED', { eventId:current.id, scheduleId:current.scheduleId||null, scheduledAt:current.scheduledAt||null, previousScheduledAt:previous.scheduledAt||null, date:current.date, time:current.time });
+    closeSheet();
+    renderAll();
+    await reconcileMedicationNotifications();
+    showToast(tr('status.updated'));
+  } finally {
+    recordSaveInProgress=false;
+  }
 }
 
 async function deleteCurrentRecord() {
@@ -2826,24 +2992,40 @@ async function deleteCurrentRecord() {
 }
 
 async function deleteRecordSelected(record) {
-  if (!record) return;
-  const ok = await confirmAction(tr('confirm.deleteRecord'), `${formatDisplayDate(record)} • ${record.medicine}`, { destructive:true, confirmLabel:tr('confirm.delete') });
-  if (!ok) return;
-  if (window.MMNative?.isIOS && typeof window.MMNative?.discardWatchMedicationEvent === 'function') {
-    const discarded = await window.MMNative.discardWatchMedicationEvent(record.id);
-    diagnosticTrace('RECORD_DELETE_NATIVE_CONSUME', { eventId:record.id, discarded:Boolean(discarded?.discarded) });
-    if (discarded?.discarded !== true) {
-      throw new Error('Não foi possível proteger a exclusão contra uma retransmissão pendente do Apple Watch.');
+  if (!record || recordSaveInProgress) return;
+  recordSaveInProgress=true;
+  try {
+    if (els.confirmDialog) els.confirmDialog.returnValue='';
+    const ok = await confirmAction(tr('confirm.deleteRecord'), `${formatDisplayDate(record)} • ${record.medicine}`, { destructive:true, confirmLabel:tr('confirm.delete') });
+    if (!ok) return;
+    const review=releasedOccurrenceReview(record);
+    const confirmed=await confirmReleasedOccurrenceReview(review);
+    if (window.MMNative?.isIOS && typeof window.MMNative?.discardWatchMedicationEvent === 'function') {
+      const discarded = await window.MMNative.discardWatchMedicationEvent(record.id);
+      diagnosticTrace('RECORD_DELETE_NATIVE_CONSUME', { eventId:record.id, discarded:Boolean(discarded?.discarded) });
+      if (discarded?.discarded !== true) {
+        throw new Error('Não foi possível proteger a exclusão contra uma retransmissão pendente do Apple Watch.');
+      }
     }
-  }
 
-  state.records = state.records.filter(r => r.id !== record.id);
-  await saveState({ reason:'delete-record' });
-  diagnosticTrace('RECORD_DELETED', { eventId:record.id });
-  closeSheet();
-  renderAll();
-  if (typeof reconcileMedicationNotifications === 'function') { try { await reconcileMedicationNotifications(); } catch (notificationError) { console.warn('Falha ao reconciliar lembretes após exclusão:', notificationError); } }
-  showToast(tr('status.deleted'));
+    const before=state.records.find(r=>r.id===record.id);
+    if (!before) return;
+    state.records = state.records.filter(r => r.id !== record.id);
+    const change=applyReleasedOccurrenceReview(review,confirmed);
+    try { await saveState({ reason:'delete-record' }); }
+    catch (error) {
+      if (!dataResetInProgress && !state.records.some(r=>r.id===before.id)) state.records.push(before);
+      rollbackRecordReview(change);
+      diagnosticTrace('RECORD_DELETE_PERSIST_ERROR',{eventId:record.id,message:String(error?.message||error)});
+      showToast(tr('error.recordSave'));
+      return;
+    }
+    diagnosticTrace('RECORD_DELETED', { eventId:record.id });
+    closeSheet();
+    renderAll();
+    if (typeof reconcileMedicationNotifications === 'function') { try { await reconcileMedicationNotifications(); } catch (notificationError) { console.warn('Falha ao reconciliar lembretes após exclusão:', notificationError); } }
+    showToast(tr('status.deleted'));
+  } finally { recordSaveInProgress=false; }
 }
 
 async function moveMedicine(medicine, direction) {
@@ -3861,6 +4043,7 @@ function reconcileMedicationNotifications(){
     accepted:result?.accepted === true,
     preserved:result?.preserved ?? null,
     failed:result?.failed ?? null,
+    ...(diagnosticModeEnabled()?{occurrenceIds:occurrences.map(o=>`medsched.${o.scheduleId}.${o.at.getTime()}`)}:{}),
     firstAt:occurrences[0]?.at.toISOString() ?? null,
     lastAt:occurrences.at(-1)?.at.toISOString() ?? null
   });
@@ -4007,7 +4190,7 @@ async function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   if (!/^https?:$/.test(location.protocol)) return;
   try {
-    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.6", {
+    const registration = await navigator.serviceWorker.register("./sw.js?v=1.0.7", {
       updateViaCache: "none"
     });
     try { await registration.update(); } catch (_) {}
