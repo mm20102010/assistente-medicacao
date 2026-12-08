@@ -524,55 +524,133 @@ private struct WatchCheckinSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                Text(request.medicine).font(.headline)
-                Text(watch.text("chooseDose", fallback: "Qual dose tomou?")).font(.caption)
+            VStack(spacing: DiarioWatchLayout.medicineSpacing) {
+                VStack(spacing: DiarioWatchLayout.headerSpacing) {
+                    Text(request.medicine)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(watch.text("chooseDose", fallback: "Qual dose tomou?"))
+                        .font(.caption)
+                        .foregroundStyle(DiarioWatchPalette.secondaryText)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
                 ForEach(request.choices) { item in
                     Button {
                         selection = item.id
                         failed = false
                     } label: {
-                        HStack {
+                        HStack(spacing: DiarioWatchLayout.headerSpacing) {
                             Text(formatted(item.at))
                                 .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 2)
-                            if selection == item.id { Image(systemName: "checkmark.circle.fill") }
+                            if selection == item.id {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(DiarioWatchPalette.secondaryText)
+                            }
                         }
                     }
-                    .tint(selection == item.id ? DiarioWatchPalette.buttonTop : .gray)
+                    .buttonStyle(MedicationButtonStyle())
+                    .accessibilityAddTraits(selection == item.id ? .isSelected : [])
                 }
                 Button {
                     selection = "eventual"
                     failed = false
                 } label: {
-                    HStack {
+                    HStack(spacing: DiarioWatchLayout.headerSpacing) {
                         Text(watch.text("eventual", fallback: "Registro eventual"))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 2)
-                        if selection == "eventual" { Image(systemName: "checkmark.circle.fill") }
+                        if selection == "eventual" {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(DiarioWatchPalette.secondaryText)
+                        }
                     }
                 }
-                .tint(selection == "eventual" ? DiarioWatchPalette.buttonTop : .gray)
+                .buttonStyle(MedicationButtonStyle())
+                .accessibilityAddTraits(selection == "eventual" ? .isSelected : [])
+
                 Divider()
-                Text(watch.text("actualTime", fallback: "Horário da tomada")).font(.caption)
-                Text(formatted(actual)).font(.headline)
-                Button(watch.text("adjustTime", fallback: "Ajustar data e hora")) { adjusting.toggle() }
+                    .overlay(DiarioWatchPalette.secondaryText.opacity(0.20))
+
+                VStack(spacing: DiarioWatchLayout.headerSpacing) {
+                    Text(watch.text("actualTime", fallback: "Horário da tomada"))
+                        .font(.caption)
+                        .foregroundStyle(DiarioWatchPalette.secondaryText)
+                    Text(formatted(actual))
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    adjusting.toggle()
+                } label: {
+                    Text(watch.text("adjustTime", fallback: "Ajustar data e hora"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(MedicationButtonStyle())
+
                 if adjusting {
                     // watchOS displays only the date when both components are requested.
                     // Keep separate native controls so both date and time can be edited with the Crown.
                     DatePicker(watch.text("day", fallback: "Data"), selection: $actual, displayedComponents: .date)
+                        .frame(minHeight: DiarioWatchLayout.medicineHeight)
                     DatePicker(watch.text("hour", fallback: "Hora"), selection: $actual, displayedComponents: .hourAndMinute)
+                        .frame(minHeight: DiarioWatchLayout.medicineHeight)
                 }
-                if failed { Text(watch.text("saveFailed", fallback: "Não foi possível salvar")).font(.caption2).foregroundStyle(.red) }
-                Button(watch.text("save", fallback: "Registrar")) {
+                if failed {
+                    Text(watch.text("saveFailed", fallback: "Não foi possível salvar"))
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
                     if let dose, WatchCheckinPolicy.isEarly(dose, at: actual) {
                         confirmingEarly = true
                     } else { save(confirmedEarly: false) }
+                } label: {
+                    Text(watch.text("save", fallback: "Registrar"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MedicationButtonStyle())
                 .disabled(!valid)
-                Button(watch.text("cancel", fallback: "Cancelar"), role: .cancel) { dismiss() }
+                .opacity(valid ? 1 : 0.45)
+                Button(role: .cancel) {
+                    dismiss()
+                } label: {
+                    Text(watch.text("cancel", fallback: "Cancelar"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(MedicationButtonStyle())
             }
+            .padding(.horizontal, DiarioWatchLayout.medicinesHorizontal)
+            .padding(.top, DiarioWatchLayout.medicinesTop)
+            .padding(.bottom, DiarioWatchLayout.medicinesBottom)
         }
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: [
+                    DiarioWatchPalette.backgroundTop,
+                    DiarioWatchPalette.backgroundMiddle,
+                    DiarioWatchPalette.backgroundBottom
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+        )
+        .tint(DiarioWatchPalette.secondaryText)
         .environment(\.locale, Locale(identifier: watch.locale))
         .alert(watch.text("chooseDose", fallback: "Qual dose tomou?"), isPresented: $confirmingEarly) {
             Button(watch.text("save", fallback: "Registrar")) { save(confirmedEarly: true) }

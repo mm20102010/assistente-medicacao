@@ -89,8 +89,8 @@ test('Build 2: review has explicit selection, separate date/time, consent and no
   assert.match(watch,/case \.direct\(let dose\):[\s\S]*?commitMedication/);
 });
 
-test('Build 2: marketing version unchanged, all six targets build 2',()=>{
-  const pbx=read('ios/App/App.xcodeproj/project.pbxproj');assert.equal([...pbx.matchAll(/CURRENT_PROJECT_VERSION = 2;/g)].length,6);assert.equal([...pbx.matchAll(/MARKETING_VERSION = 1\.0\.7;/g)].length,6);
+test('Build 3: marketing version unchanged, all six build configurations use build 3',()=>{
+  const pbx=read('ios/App/App.xcodeproj/project.pbxproj');assert.equal([...pbx.matchAll(/CURRENT_PROJECT_VERSION = 3;/g)].length,6);assert.equal([...pbx.matchAll(/MARKETING_VERSION = 1\.0\.7;/g)].length,6);
 });
 
 test('Build 2: offline restart restores last accepted snapshot before older session context; reset clears claims',()=>{
@@ -126,4 +126,40 @@ print("Native queue compatibility: PASS")
     const result=spawnSync('swiftc',[src,'-o',path.join(dir,'check')],{encoding:'utf8',timeout:60000});assert.equal(result.status,0,result.stderr);
     const run=spawnSync(path.join(dir,'check'),[],{encoding:'utf8',timeout:10000});assert.equal(run.status,0,run.stderr);assert.match(run.stdout,/PASS/);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Build 3: check-in uses the original Watch palette and layout, not default action button styles',()=>{
+  const sheet=view.slice(view.indexOf('private struct WatchCheckinSheet: View'));
+  const style=view.slice(view.indexOf('private struct MedicationButtonStyle: ButtonStyle'),view.indexOf('// MARK: - Tela principal'));
+  assert.equal([...sheet.matchAll(/\.buttonStyle\(MedicationButtonStyle\(\)\)/g)].length,5);
+  assert.match(style,/minHeight: DiarioWatchLayout\.medicineHeight/);
+  assert.match(style,/DiarioWatchLayout\.medicineCornerRadius/);
+  assert.match(style,/DiarioWatchPalette\.buttonTop,[\s\S]*?DiarioWatchPalette\.buttonBottom/);
+  assert.match(sheet,/VStack\(spacing: DiarioWatchLayout\.medicineSpacing\)/);
+  for(const side of ['Horizontal','Top','Bottom']) assert.ok(sheet.includes(`DiarioWatchLayout.medicines${side}`));
+  assert.match(sheet,/DiarioWatchPalette\.backgroundTop,[\s\S]*?DiarioWatchPalette\.backgroundMiddle,[\s\S]*?DiarioWatchPalette\.backgroundBottom/);
+  assert.match(sheet,/\.ignoresSafeArea\(\)/);
+  assert.match(sheet,/\.scrollIndicators\(\.hidden\)/);
+  assert.doesNotMatch(sheet,/\.borderedProminent|\.gray/);
+});
+
+test('Build 3: selected and disabled states are visible; long translated labels wrap',()=>{
+  const sheet=view.slice(view.indexOf('private struct WatchCheckinSheet: View'));
+  assert.match(sheet,/\.accessibilityAddTraits\(selection == item\.id \? \.isSelected : \[\]\)/);
+  assert.match(sheet,/\.accessibilityAddTraits\(selection == "eventual" \? \.isSelected : \[\]\)/);
+  assert.equal([...sheet.matchAll(/Image\(systemName: "checkmark\.circle\.fill"\)\s*\.foregroundStyle\(DiarioWatchPalette\.secondaryText\)/g)].length,2);
+  assert.match(sheet,/\.disabled\(!valid\)\s*\.opacity\(valid \? 1 : 0\.45\)/);
+  assert.ok([...sheet.matchAll(/\.fixedSize\(horizontal: false, vertical: true\)/g)].length>=7);
+  assert.doesNotMatch(sheet,/\.lineLimit\(1\)/);
+});
+
+test('Build 3: native picker and alert behavior remain intact under the visual treatment',()=>{
+  const sheet=view.slice(view.indexOf('private struct WatchCheckinSheet: View'));
+  assert.match(sheet,/DatePicker\([^\n]*displayedComponents: \.date\)\s*\.frame\(minHeight: DiarioWatchLayout\.medicineHeight\)/);
+  assert.match(sheet,/DatePicker\([^\n]*displayedComponents: \.hourAndMinute\)\s*\.frame\(minHeight: DiarioWatchLayout\.medicineHeight\)/);
+  assert.match(sheet,/\.tint\(DiarioWatchPalette\.secondaryText\)/);
+  assert.match(sheet,/\.alert\(watch\.text\("chooseDose", fallback: "Qual dose tomou\?"\), isPresented: \$confirmingEarly\)/);
+  assert.match(sheet,/Button\(watch\.text\("save", fallback: "Registrar"\)\) \{ save\(confirmedEarly: true\) \}/);
+  assert.match(sheet,/Button\(watch\.text\("cancel", fallback: "Cancelar"\), role: \.cancel\) \{\}/);
+  assert.match(sheet,/Button\(role: \.cancel\) \{\s*dismiss\(\)/);
 });
